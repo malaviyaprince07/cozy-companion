@@ -87,7 +87,7 @@ stepSeconds(sim, 2.0);
 assert.equal(sim.state.state, "carry", "Pet picks up and carries toy");
 assert.ok(sounds.includes("squeak"), "Squeak plays on toy pickup");
 stepSeconds(sim, 2.5);
-assert.equal(sim.state.bubble, "Good catch!");
+assert.ok(sim.state.bubble.length > 0, "Catch message appears after carrying toy");
 
 // 7. Sleep & wake (lamp turns on while sleeping, off when awake)
 sim.clickHouseRight();
@@ -174,4 +174,20 @@ assert.ok(sim.state.notes.length > 0, "Music vibe mode spawns floating notes");
 sim.applyOsContext("idle", "Finder");
 assert.equal(sim.state.state, "idle");
 
-console.log("All 15 Cozy Companion smoke checks passed.");
+// 16. Funny real-pet antics: tailChase, bellyFlop, boopNose
+sim.tailChase();
+assert.equal(sim.state.state, "spin");
+stepSeconds(sim, 3.2);
+assert.equal(sim.state.state, "idle", "Tail chase returns smoothly to idle");
+
+sim.bellyFlop();
+assert.equal(sim.state.state, "flop");
+stepSeconds(sim, 3.5);
+assert.equal(sim.state.state, "idle", "Belly flop returns smoothly to idle");
+
+sim.boopNose();
+assert.ok(sim.state.boopRings.length > 0, "Boop spawns expanding pink ring");
+stepSeconds(sim, 1.5);
+assert.equal(sim.state.state, "idle", "Boop returns smoothly to idle");
+
+console.log("All 16 Cozy Companion smoke checks passed.");

@@ -77,6 +77,8 @@ const STATE_THOUGHTS = {
   copy: "Coding on its own little laptop",
   watch: "Quietly watching you build",
   music: "Vibing softly to your music",
+  spin: "Chasing its own tail!",
+  flop: "Dramatically melted on the floor",
 };
 
 function syncCanvasSize() {
@@ -713,6 +715,31 @@ function render(nowMs = performance.now()) {
     ctx.restore();
   }
 
+  // Blue water splash droplets when drinking
+  if (s.splashes && s.splashes.length > 0) {
+    for (const sp of s.splashes) {
+      const alpha = Math.max(0, 1 - sp.life / sp.maxLife);
+      ctx.fillStyle = `rgba(148, 222, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(Math.round(sp.x), Math.round(sp.y), 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Expanding pink snoot-boop rings
+  if (s.boopRings && s.boopRings.length > 0) {
+    ctx.save();
+    for (const br of s.boopRings) {
+      const p = br.life / br.maxLife;
+      ctx.strokeStyle = `rgba(255, 138, 172, ${(1 - p) * 0.9})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(Math.round(br.x), Math.round(br.y), 8 + p * 26, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   if (isPreview) drawHoverTip(hoverTip);
 }
 
@@ -868,6 +895,9 @@ if (previewHud) {
     else if (q === "bone") sim.pickToy("bone");
     else if (q === "zoomies") sim.triggerZoomies();
     else if (q === "stretch") sim.doStretch();
+    else if (q === "boop") sim.boopNose();
+    else if (q === "spin") sim.tailChase();
+    else if (q === "flop") sim.bellyFlop();
     else if (q === "couch") sim.clickCouch();
     else if (q === "sleep") {
       if (sim.state.state === "sleep") sim.wakeUp();

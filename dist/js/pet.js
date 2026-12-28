@@ -114,15 +114,41 @@ export function createPetSimulation({
     sparkles: [],
     dust: [], // { x, y, vx, vy, life, maxLife, r }
     notes: [], // { x, y, vy, phase, glyph, life, maxLife }
+    splashes: [], // { x, y, vx, vy, life, maxLife }
+    boopRings: [], // { x, y, life, maxLife }
     zzz: [],
     treat: null, // { x, y, vy, settled }
     zzzSpawnTimerMs: 0,
     noteSpawnTimerMs: 0,
     vibePhase: 0,
+    spinPhase: 0,
     eatBiteTimerMs: 0,
     pawDustTimerMs: 0,
     lastKnockBeat: 0,
+    lastMessages: {}, // category -> last picked string (no immediate repeats!)
   };
+
+  const FUN_LINES = {
+    sleep: ["*yaaawn...* nap time.", "*curl curl* goodnight.", "Do not disturb, dreaming of snacks.", "Zzz mode activated."],
+    wake: ["Good morning!", "*biiig stretch* Ready!", "I dreamed of giant bones!", "Oh hi! What did I miss?"],
+    eat: ["Yum! Thank you!", "Cronch cronch cronch!", "Chef's kiss!", "Best kibble ever!"],
+    drink: ["Fresh water!", "*slurp slurp* Ahh!", "Hydration check!", "So crisp!"],
+    catch: ["Good catch!", "I'm basically a pro athlete.", "Look what I got!", "Zoom-caught it!"],
+    spin: ["Where'd my tail go?!", "Almost got it!", "SPEEEEN!", "Tail: 1, Me: 0."],
+    flop: ["Belly tax is due.", "I have melted.", "Gravity wins today.", "Too cozy to stand."],
+    boop: ["BOOP!", "Hey! My snoot!", "*sneeze* Bless me!", "Boop received!"],
+  };
+
+  function pickLine(category) {
+    const pool = FUN_LINES[category];
+    if (!pool || pool.length === 0) return "";
+    if (pool.length === 1) return pool[0];
+    const prev = state.lastMessages[category];
+    const choices = pool.filter((m) => m !== prev);
+    const chosen = choices[Math.floor(rng() * choices.length)] || pool[0];
+    state.lastMessages[category] = chosen;
+    return chosen;
+  }
 
   function triggerSquash(sx, sy) {
     state.scaleX = sx;
@@ -193,6 +219,25 @@ export function createPetSimulation({
         r: 4 + rng() * 4,
       });
     }
+  }
+
+  function spawnSplash(ox = -16) {
+    for (let i = 0; i < 2; i++) {
+      if (state.splashes.length >= 12) state.splashes.shift();
+      state.splashes.push({
+        x: state.x + ox + (rng() - 0.5) * 12,
+        y: state.layout.waterBowl.y + 10,
+        vx: (rng() - 0.5) * 46,
+        vy: -65 - rng() * 30,
+        life: 0,
+        maxLife: 420,
+      });
+    }
+  }
+
+  function spawnBoopRing(ox = 0, oy = -88) {
+    if (state.boopRings.length >= 4) state.boopRings.shift();
+    state.boopRings.push({ x: state.x + ox, y: state.y + oy, life: 0, maxLife: 440 });
   }
 
   function hop(power = 1) {
@@ -447,10 +492,12 @@ export function createPetSimulation({
     state.sleepByUser = byUser;
     state.sleepByContext = !byUser;
     brain.notifyInteraction("sleep");
+    say(pickLine("sleep"), 2400);
     const tx = state.layout.house.x + state.layout.house.w * 0.52;
     walkTo(tx, () => {
       setState("sleep", 0);
       state.zzzSpawnTimerMs = 450;
+      triggerSquash(1.12, 0.88);
       updateLamp();
     });
   }
@@ -460,9 +507,12 @@ export function createPetSimulation({
     state.sleepByContext = false;
     state.zzz.length = 0;
     setState("happy", CONFIG.limits.happyDurationMs);
-    hop(0.85);
+    triggerSquash(1.22, 0.78); // cozy morning stretch-bow!
+    hop(0.9);
     sfx.happyChirp(state.profile.pet_type);
     spawnHeart(0, -118);
+    spawnSparkle(-14, -96);
+    spawnSparkle(16, -92);
     say("Good morning!");
     updateLamp();
   }
@@ -598,6 +648,38 @@ export function createPetSimulation({
     spawnSparkle((rng() - 0.5) * 28, -98);
     triggerSquash(1.04, 0.96);
     if (rng() < 0.35) spawnHeart(0, -116);
+  }
+
+  function tailChase() {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    state.spinPhase = 0;
+    setState("spin", 1900);
+    hop(0.6);
+    spawnDust(0, 3);
+    sfx.happyChirp(state.profile.pet_type);
+    say(pickLine("spin"), 2400);
+  }
+
+  function bellyFlop() {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    setState("flop", 2300);
+    triggerSquash(1.24, 0.72);
+    spawnDust(0, 3);
+    say(pickLine("flop"), 2500);
+  }
+
+  function boopNose() {
+    state.openMenu = null;
+    if (state.state === "sleep") return;
+    hop(0.55);
+    triggerSquash(0.9, 1.12);
+    spawnBoopRing(state.facing * 12, -88);
+    spawnHeart(0, -120);
+    sfx.squeak();
+    setState("happy", 1200);
+    say(pickLine("boop"), 2100);
   }
 
   function closeMenus() {
@@ -815,6 +897,23 @@ export function createPetSimulation({
       if (n.life >= n.maxLife) state.notes.splice(i, 1);
     }
 
+    // Water bowl splash droplets
+    for (let i = state.splashes.length - 1; i >= 0; i--) {
+      const sp = state.splashes[i];
+      sp.life += dtMs;
+      sp.vy += 280 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      if (sp.life >= sp.maxLife) state.splashes.splice(i, 1);
+    }
+
+    // Expanding pink boop rings
+    for (let i = state.boopRings.length - 1; i >= 0; i--) {
+      const br = state.boopRings[i];
+      br.life += dtMs;
+      if (br.life >= br.maxLife) state.boopRings.splice(i, 1);
+    }
+
     // Bouncing tossed treat
     if (state.treat && !state.treat.settled) {
       state.treat.vy += CONFIG.physics.gravity * dt;
@@ -942,6 +1041,7 @@ export function createPetSimulation({
       state.stateTimerMs -= dtMs;
       if (rng() < 0.08) {
         spawnSparkle(-18, -68);
+        spawnSplash(-18);
         triggerSquash(1.03, 0.97);
       }
       if (state.stateTimerMs <= 0) {
@@ -960,7 +1060,25 @@ export function createPetSimulation({
         spawnSparkle(0, -92);
         sfx.happyChirp(state.profile.pet_type);
         setState("happy", CONFIG.limits.happyDurationMs);
-        say("Good catch!");
+        say(pickLine("catch"));
+      }
+    } else if (state.state === "spin") {
+      state.stateTimerMs -= dtMs;
+      state.spinPhase += dt * 15;
+      state.facing = Math.sin(state.spinPhase) >= 0 ? 1 : -1;
+      targetTilt = Math.sin(state.spinPhase) * 0.14;
+      if (rng() < 0.18) spawnDust(0, 1);
+      if (state.stateTimerMs <= 0) {
+        triggerSquash(1.12, 0.88);
+        setState("happy", 1000);
+        spawnSparkle(0, -98);
+      }
+    } else if (state.state === "flop") {
+      state.stateTimerMs -= dtMs;
+      targetTilt = 0.28;
+      if (state.stateTimerMs <= 0) {
+        triggerSquash(0.92, 1.12);
+        setState("happy", 900);
       }
     } else if (state.state === "happy" || state.state === "copy" || state.state === "watch") {
       state.stateTimerMs -= dtMs;
@@ -1066,6 +1184,9 @@ export function createPetSimulation({
     clickPet,
     bellyRub,
     rubPet,
+    tailChase,
+    bellyFlop,
+    boopNose,
     clickCouch,
     tossTreat,
     triggerZoomies,
