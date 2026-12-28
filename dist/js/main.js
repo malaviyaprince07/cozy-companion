@@ -74,8 +74,9 @@ const STATE_THOUGHTS = {
   sleep: "Curled up dreaming warmly",
   happy: "So glad you're here!",
   knock: "Gentle tap — water break?",
-  copy: "Typing along beside you",
+  copy: "Coding on its own little laptop",
   watch: "Quietly watching you build",
+  music: "Vibing softly to your music",
 };
 
 function syncCanvasSize() {
@@ -383,19 +384,78 @@ function drawHoverTip(tip) {
   ctx.restore();
 }
 
-function drawTinyKeyboard(cx, y) {
+function drawMiniLaptop(cx, y) {
+  const t = performance.now();
   ctx.save();
-  ctx.fillStyle = "#f2ece2";
-  ctx.strokeStyle = "#301c14";
-  ctx.lineWidth = 1.8;
-  roundRect(cx - 24, y, 48, 16, 3);
+  // Soft cyan/amber screen glow
+  const glow = ctx.createRadialGradient(cx, y - 14, 4, cx, y - 14, 44);
+  glow.addColorStop(0, "rgba(130, 224, 255, 0.30)");
+  glow.addColorStop(1, "rgba(130, 224, 255, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, y - 14, 44, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Laptop screen lid
+  ctx.fillStyle = "#3a3430";
+  ctx.strokeStyle = "#1c120e";
+  ctx.lineWidth = 2;
+  roundRect(cx - 26, y - 28, 52, 32, 4);
   ctx.fill();
   ctx.stroke();
-  const active = Math.floor(performance.now() / 110) % 6;
-  for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = i === active ? "#e89a56" : "#6e5c52";
-    ctx.fillRect(cx - 19 + i * 6.5, y + 4, 4.5, 3.5);
-    ctx.fillRect(cx - 17 + i * 6, y + 9.5, 4, 3);
+
+  // Dark code editor inside screen
+  ctx.fillStyle = "#1e2436";
+  roundRect(cx - 22, y - 24, 44, 24, 2);
+  ctx.fill();
+
+  // Animated mini code lines typing live!
+  const step = Math.floor(t / 180) % 4;
+  const lines = [
+    { w: 26, col: "#7ae582" },
+    { w: 32, col: "#ffd166" },
+    { w: 20 + step * 3, col: "#74c0fc" },
+    { w: 14 + (3 - step) * 4, col: "#ffadad" },
+  ];
+  lines.forEach((l, i) => {
+    ctx.fillStyle = l.col;
+    ctx.fillRect(cx - 19, y - 20 + i * 5, l.w, 2.5);
+  });
+
+  // Blinking cursor
+  if (Math.floor(t / 320) % 2 === 0) {
+    ctx.fillStyle = "#fff8e8";
+    ctx.fillRect(cx - 19 + lines[2].w + 2, y - 10, 2.5, 3);
+  }
+
+  // Laptop keyboard base
+  ctx.fillStyle = "#dcd2c6";
+  ctx.strokeStyle = "#1c120e";
+  ctx.lineWidth = 1.8;
+  roundRect(cx - 32, y + 3, 64, 11, 3);
+  ctx.fill();
+  ctx.stroke();
+
+  // Tiny animated pressed key
+  const activeKey = Math.floor(t / 110) % 7;
+  for (let i = 0; i < 7; i++) {
+    ctx.fillStyle = i === activeKey ? "#e89a56" : "#6b5d54";
+    ctx.fillRect(cx - 25 + i * 7.2, y + 6, 5, 4);
+  }
+  ctx.restore();
+}
+
+function drawKnockRipples(cx, cy, tMs) {
+  const phase = (tMs % 900) / 900;
+  ctx.save();
+  for (let i = 0; i < 2; i++) {
+    const p = (phase + i * 0.45) % 1;
+    const r = 8 + p * 26;
+    ctx.strokeStyle = `rgba(255, 240, 194, ${(1 - p) * 0.78})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(Math.round(cx), Math.round(cy), r, 0, Math.PI * 2);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -520,6 +580,7 @@ function render(nowMs = performance.now()) {
     const isWalking =
       s.state === "walk" || s.state === "chase" || s.state === "fetch" || s.state === "carry";
     const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * -6 : 0;
+    const vibeBob = s.state === "music" ? Math.abs(Math.sin(s.vibePhase)) * -8 : 0;
     const drawYBase = s.state === "couch" ? s.y - 38 : s.y;
     const drawSize = s.state === "couch" ? 132 : 154;
 
@@ -528,7 +589,7 @@ function render(nowMs = performance.now()) {
     }
 
     ctx.save();
-    ctx.translate(Math.round(s.x), Math.round(drawYBase + walkBob));
+    ctx.translate(Math.round(s.x), Math.round(drawYBase + walkBob + vibeBob));
     ctx.rotate(s.tilt);
     ctx.scale(s.facing * -1 * s.scaleX * breathScaleX, s.scaleY * breathScaleY);
     ctx.drawImage(
@@ -548,7 +609,10 @@ function render(nowMs = performance.now()) {
       drawToySprite(s.carryingToy, s.x + s.facing * 24, drawYBase - 54 + walkBob, 36);
     }
     if (s.state === "copy") {
-      drawTinyKeyboard(s.x + s.facing * 32, drawYBase - 24);
+      drawMiniLaptop(s.x + s.facing * 42, drawYBase - 18);
+    }
+    if (s.state === "knock") {
+      drawKnockRipples(s.x + s.facing * 44, drawYBase - 54, nowMs);
     }
 
     // Clean pill name tag sitting gently BELOW the paws/shadow (never covering Buddy's cute fur!)
@@ -619,6 +683,20 @@ function render(nowMs = performance.now()) {
       ctx.drawImage(assets.zzz, Math.round(z.x), Math.round(z.y), sz, sz);
     }
     ctx.globalAlpha = 1;
+  }
+
+  if (s.notes && s.notes.length > 0) {
+    ctx.save();
+    ctx.font = "700 20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+    for (const n of s.notes) {
+      const alpha = Math.max(0, 1 - n.life / n.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "#301c14";
+      ctx.fillText(n.glyph, Math.round(n.x) + 1, Math.round(n.y) + 1);
+      ctx.fillStyle = "#ffe28a";
+      ctx.fillText(n.glyph, Math.round(n.x), Math.round(n.y));
+    }
+    ctx.restore();
   }
 
   if (isPreview) drawHoverTip(hoverTip);

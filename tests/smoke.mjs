@@ -166,4 +166,12 @@ stepSeconds(sim, 1.2);
 assert.ok(Math.abs(sim.state.scaleX - 1) < 0.02, "scaleX settles smoothly back to 1");
 assert.ok(Math.abs(sim.state.scaleY - 1) < 0.02, "scaleY settles smoothly back to 1");
 
-console.log("All 14 Cozy Companion smoke checks passed.");
+// 15. Music vibe mode spawns floating notes and returns to idle when music stops
+sim.applyOsContext("music", "Spotify");
+assert.equal(sim.state.state, "music");
+stepSeconds(sim, 1.5);
+assert.ok(sim.state.notes.length > 0, "Music vibe mode spawns floating notes");
+sim.applyOsContext("idle", "Finder");
+assert.equal(sim.state.state, "idle");
+
+console.log("All 15 Cozy Companion smoke checks passed.");

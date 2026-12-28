@@ -102,6 +102,9 @@ export const CONFIG = {
 
   meetingApps: ["zoom", "teams", "facetime", "webex"],
   meetingTitleKeywords: ["google meet"],
+
+  musicApps: ["spotify", "music", "apple music", "tidal", "soundcloud", "vlc"],
+  musicTitleKeywords: ["spotify", "youtube music", "soundcloud", "apple music", "lofi"],
 };
 
 /** Compute layout coordinates for any viewport width/height, leaving Dock space clear. */

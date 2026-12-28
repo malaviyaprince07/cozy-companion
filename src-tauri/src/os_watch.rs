@@ -40,6 +40,8 @@ const VIDEO_TITLES: &[&str] = &[
 ];
 const MEETING_APPS: &[&str] = &["zoom", "teams", "facetime", "webex"];
 const MEETING_TITLES: &[&str] = &["google meet"];
+const MUSIC_APPS: &[&str] = &["spotify", "music", "tidal", "soundcloud"];
+const MUSIC_TITLES: &[&str] = &["spotify", "youtube music", "soundcloud", "apple music", "lofi"];
 const BROWSERS: &[&str] = &[
     "google chrome",
     "safari",
@@ -71,6 +73,9 @@ fn detect_context(app: &AppHandle) -> OsSnapshot {
     if VIDEO_APPS.iter().any(|k| lower_app.contains(k)) {
         return OsSnapshot { mode: "video".into(), app_name };
     }
+    if MUSIC_APPS.iter().any(|k| lower_app.contains(k)) {
+        return OsSnapshot { mode: "music".into(), app_name };
+    }
     if CODING_APPS.iter().any(|k| lower_app.contains(k)) {
         return OsSnapshot { mode: "coding".into(), app_name };
     }
@@ -80,6 +85,9 @@ fn detect_context(app: &AppHandle) -> OsSnapshot {
             let lt = title.to_lowercase();
             if MEETING_TITLES.iter().any(|k| lt.contains(k)) {
                 return OsSnapshot { mode: "meeting".into(), app_name };
+            }
+            if MUSIC_TITLES.iter().any(|k| lt.contains(k)) {
+                return OsSnapshot { mode: "music".into(), app_name };
             }
             if VIDEO_TITLES.iter().any(|k| lt.contains(k)) {
                 return OsSnapshot { mode: "video".into(), app_name };

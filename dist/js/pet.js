@@ -106,9 +106,12 @@ export function createPetSimulation({
     hearts: [],
     sparkles: [],
     dust: [], // { x, y, vx, vy, life, maxLife, r }
+    notes: [], // { x, y, vy, phase, glyph, life, maxLife }
     zzz: [],
     treat: null, // { x, y, vy, settled }
     zzzSpawnTimerMs: 0,
+    noteSpawnTimerMs: 0,
+    vibePhase: 0,
     eatBiteTimerMs: 0,
     pawDustTimerMs: 0,
     lastKnockBeat: 0,
@@ -641,6 +644,19 @@ export function createPetSimulation({
       return;
     }
 
+    if (state.contextMode === "music") {
+      if (state.state !== "music") {
+        setState("music", 0);
+        state.noteSpawnTimerMs = 250;
+        say("Vibing with your music!", 2600);
+      }
+      return;
+    }
+    if (prevMode === "music" && state.state === "music") {
+      setState("idle", 0);
+      return;
+    }
+
     if (state.contextMode === "coding" && state.state === "idle") {
       const r = rng();
       const canKnock =
@@ -781,6 +797,15 @@ export function createPetSimulation({
       p.y += p.vy * dt;
       p.r += 7 * dt;
       if (p.life >= p.maxLife) state.dust.splice(i, 1);
+    }
+
+    // Floating music notes while vibing
+    for (let i = state.notes.length - 1; i >= 0; i--) {
+      const n = state.notes[i];
+      n.life += dtMs;
+      n.y += n.vy * dt;
+      n.x += Math.sin(n.life * 0.005 + n.phase) * 18 * dt;
+      if (n.life >= n.maxLife) state.notes.splice(i, 1);
     }
 
     // Bouncing tossed treat
@@ -939,6 +964,23 @@ export function createPetSimulation({
       state.lastKnockBeat += dtMs;
       targetTilt = Math.sin(state.lastKnockBeat * 0.022) * 0.06;
       if (state.stateTimerMs <= 0) setState("idle", 0);
+    } else if (state.state === "music") {
+      state.vibePhase += dt * 7.2;
+      targetTilt = Math.sin(state.vibePhase) * 0.075;
+      state.noteSpawnTimerMs -= dtMs;
+      if (state.noteSpawnTimerMs <= 0) {
+        state.noteSpawnTimerMs = 680 + rng() * 260;
+        if (state.notes.length >= 10) state.notes.shift();
+        state.notes.push({
+          x: state.x + (rng() - 0.5) * 44,
+          y: state.y - 118,
+          vy: -36 - rng() * 14,
+          phase: rng() * Math.PI * 2,
+          glyph: rng() > 0.45 ? "♪" : "♫",
+          life: 0,
+          maxLife: 1550,
+        });
+      }
     } else if (state.state === "sleep") {
       state.zzzSpawnTimerMs -= dtMs;
       if (state.zzzSpawnTimerMs <= 0) {
