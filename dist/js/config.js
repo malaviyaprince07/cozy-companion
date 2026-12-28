@@ -3,7 +3,7 @@
 export const CONFIG = {
   dockOffsetPx: 84,
   tickHz: 30,
-  awakeFps: 60,
+  awakeFps: 30,
   sleepFps: 10,
 
   // Sprite sheet layout (dist/assets/pets.png: 1440x320, 9 cols x 2 rows)
