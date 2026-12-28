@@ -499,6 +499,10 @@ function drawSkeleton(ctx, s, nowMs) {
 
   const isClimb = st === "climb";
   const isPerch = st === "perch";
+  const isPerchSleep = st === "perch_sleep";
+  const isFreeze = st === "freeze";
+  const isScared = st === "scared";
+  const isDrag = st === "drag";
   const isDrop = st === "drop";
   const isMoving =
     st === "walk" ||
@@ -509,15 +513,16 @@ function drawSkeleton(ctx, s, nowMs) {
   const isFast = st === "chase" || st === "fetch" || s.isZooming || st === "spin";
   const isHappy = st === "happy" || st === "music" || isFast;
   const isFlop = st === "flop";
-  const isEatOrDrink = st === "eat" || st === "drink";
+  const isEatOrDrink = st === "eat" || st === "drink" || isPerchSleep;
   const isTyping = st === "copy";
   const isKnocking = st === "knock";
   const isCatKnead = species === "cat" && (st === "happy" || s.mood === "cozy");
 
   const breath = Math.sin(s.breathPhase);
   const stridePhase = s.walkPhase;
+  const shiver = s.shiverAmp > 0.02 ? Math.sin(tSec * 46) * 2.2 * s.shiverAmp : 0;
 
-  let torsoX = 0;
+  let torsoX = shiver;
   let torsoY = (species === "cat" ? -26 : -27) - breath * 1.1;
   let torsoRx = species === "cat" ? 23 : 24.5;
   let torsoRy = species === "cat" ? 14.5 : 15.8 + breath * 0.4;
@@ -528,6 +533,26 @@ function drawSkeleton(ctx, s, nowMs) {
     torsoTilt = -0.32;
     torsoRx = 22.5;
     torsoRy = 14;
+  } else if (isPerchSleep) {
+    torsoY = -14.5 - breath * 0.9;
+    torsoRx = 25.5;
+    torsoRy = 13.0 + breath * 0.5;
+    torsoTilt = 0.04;
+  } else if (isFreeze) {
+    torsoY = -17.5;
+    torsoRx = 25.5;
+    torsoRy = 12.6;
+    torsoTilt = 0;
+  } else if (isScared) {
+    torsoY = -30 + Math.abs(Math.sin(tSec * 24)) * -3.0;
+    torsoRx = 22.5;
+    torsoRy = 16.5;
+    torsoTilt = Math.sin(tSec * 36) * 0.09;
+  } else if (isDrag) {
+    torsoY = -28;
+    torsoRx = 20.5;
+    torsoRy = 16.5;
+    torsoTilt = 0.14;
   } else if (isPerch) {
     const moodBounce = s.mood === "playful" ? Math.abs(Math.sin(tSec * 5.6)) * -2.2 : 0;
     torsoY = -18.5 + moodBounce - breath * 0.8;
@@ -587,13 +612,55 @@ function drawSkeleton(ctx, s, nowMs) {
     fBR.y = -2;
     fBL.x = hipBackX - 12;
     fBL.y = -6;
+  } else if (isPerchSleep) {
+    // Cozy tucked loaf paws on the tab bar
+    fFR.x = shFrontX + 4;
+    fFR.y = -1.2;
+    fFL.x = shFrontX - 4;
+    fFL.y = -1.4;
+    fBR.x = hipBackX + 4;
+    fBR.y = -1.4;
+    fBL.x = hipBackX - 2;
+    fBL.y = -1.4;
+  } else if (isFreeze) {
+    // Low gripping crouch
+    fFR.x = shFrontX + 6;
+    fFR.y = -1.0;
+    fFL.x = shFrontX - 2;
+    fFL.y = -1.0;
+    fBR.x = hipBackX + 2;
+    fBR.y = -1.0;
+    fBL.x = hipBackX - 5;
+    fBL.y = -1.0;
+  } else if (isScared) {
+    // Wide startled gripping/slipping paws!
+    const jig = Math.sin(tSec * 36) * 2.5;
+    fFR.x = shFrontX + 10 + jig;
+    fFR.y = -6;
+    fFL.x = shFrontX - 1 - jig;
+    fFL.y = -1;
+    fBR.x = hipBackX + 1 - jig;
+    fBR.y = -1;
+    fBL.x = hipBackX - 10 + jig;
+    fBL.y = -6;
+  } else if (isDrag) {
+    // Adorable dangling pickup paws gently kicking in air!
+    const kick = Math.sin(tSec * 10);
+    fFR.x = shFrontX + 4 + kick * 3;
+    fFR.y = 8.5 + Math.abs(kick) * 2.5;
+    fFL.x = shFrontX - 2 - kick * 3;
+    fFL.y = 9.0 + Math.abs(kick) * 2.0;
+    fBR.x = hipBackX + 3 - kick * 3.5;
+    fBR.y = 10.0 + Math.max(0, -kick) * 3.0;
+    fBL.x = hipBackX - 4 + kick * 3.5;
+    fBL.y = 9.5 + Math.max(0, kick) * 3.0;
   } else if (isPerch) {
     const swing = Math.sin(tSec * (s.mood === "playful" ? 6.4 : 2.8));
     // Front paws gently dangle over the window's top edge!
     fFR.x = shFrontX + 5 + swing * 2.5;
-    fFR.y = 7.5 + Math.max(0, swing) * 2.2;
+    fFR.y = 8.0 + Math.max(0, swing) * 2.2;
     fFL.x = shFrontX - 1 - swing * 2.5;
-    fFL.y = 7.0 + Math.max(0, -swing) * 2.2;
+    fFL.y = 7.4 + Math.max(0, -swing) * 2.2;
     // Hind paws tucked comfortably on top of the ledge
     fBR.x = hipBackX + 3;
     fBR.y = -1.6;
@@ -630,8 +697,8 @@ function drawSkeleton(ctx, s, nowMs) {
   drawLeg2Bone(ctx, shFrontX - 2.4, shFrontY, fFL.x, fFL.y, 12.2, 12.8, 1, 4.4, p.furFar, p.furFar, p.outline);
 
   // 2. Multi-segment swaying tail
-  const tailEnergy = isHappy || isClimb ? 1.55 : isPerch ? (s.mood === "playful" ? 1.35 : 0.85) : isMoving ? 1.25 : 0.72;
-  const tailPhase = st === "music" ? s.vibePhase : tSec * (isFast || isClimb ? 6.5 : species === "cat" ? 2.4 : 3.8);
+  const tailEnergy = isScared ? 1.8 : isHappy || isClimb ? 1.55 : isPerchSleep ? 0.35 : isPerch ? (s.mood === "playful" ? 1.35 : 0.85) : isMoving ? 1.25 : 0.72;
+  const tailPhase = st === "music" ? s.vibePhase : tSec * (isScared ? 12 : isFast || isClimb ? 6.5 : isPerchSleep ? 1.0 : species === "cat" ? 2.4 : 3.8);
   drawMultiSegmentTail(ctx, species, p, torsoX - torsoRx + 3.6, torsoY - 2.5, tailPhase, tailEnergy, isHappy);
 
   // 3. Breathing torso with 4-tone 24-bit fur shading

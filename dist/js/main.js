@@ -84,6 +84,10 @@ const STATE_THOUGHTS = {
   flop: "Dramatically melted on the floor",
   climb: "Leaping onto the window edge!",
   perch: "Hanging paws off the window ledge",
+  perch_sleep: "Curled up napping on the tab!",
+  freeze: "Frozen solid — a bit too high!",
+  scared: "Startled! Gripping the ledge!",
+  drag: "Wheee! Careful where you drop me!",
   drop: "Hopping smoothly back down",
 };
 
@@ -133,7 +137,13 @@ function updateHud() {
   hudBrain.textContent = STATE_THOUGHTS[s.state] || "Hanging out with you";
   btnSleep.textContent = s.state === "sleep" ? "Wake" : "Sleep";
   if (btnClimb) {
-    btnClimb.textContent = s.state === "perch" || s.state === "climb" ? "Drop" : "Climb";
+    const onWin =
+      s.state === "perch" ||
+      s.state === "perch_sleep" ||
+      s.state === "freeze" ||
+      s.state === "scared" ||
+      s.state === "climb";
+    btnClimb.textContent = onWin ? "Drop" : "Climb";
   }
   btnSpecies.textContent = s.profile.pet_type === "dog" ? "Switch to Cat" : "Switch to Dog";
   if (btnCoat) {
@@ -144,11 +154,17 @@ function updateHud() {
   btnQuickQuiet.textContent = s.quietMode ? "Sound: Off" : "Sound: On";
 }
 
+let previewShakeMs = 0;
+function getPreviewWindowShakeX() {
+  if (previewShakeMs <= 0) return 0;
+  return Math.round(Math.sin(performance.now() * 0.055) * 14 * (previewShakeMs / 520));
+}
+
 function getPreviewWindowBounds() {
   const floorY = sim?.state.layout.floorY ?? viewH - CONFIG.dockOffsetPx;
   const winW = Math.min(460, viewW * 0.42);
   const winH = Math.min(260, floorY * 0.46);
-  const wx = Math.round((viewW - winW) / 2);
+  const wx = Math.round((viewW - winW) / 2) + getPreviewWindowShakeX();
   const wy = Math.round(Math.max(88, floorY - winH - 110));
   return { x: wx, y: wy, w: winW, h: winH };
 }
@@ -206,7 +222,7 @@ function drawCozyRoomBackdrop(floorY, nowMs) {
   // Soft arched dusk window glow in the center background
   const winW = Math.min(460, viewW * 0.42);
   const winH = Math.min(260, floorY * 0.46);
-  const wx = Math.round((viewW - winW) / 2);
+  const wx = Math.round((viewW - winW) / 2) + getPreviewWindowShakeX();
   const wy = Math.round(Math.max(88, floorY - winH - 110));
 
   const sky = ctx.createLinearGradient(wx, wy, wx, wy + winH);
@@ -633,9 +649,61 @@ function render(nowMs = performance.now()) {
       drawKnockRipples(s.x + s.facing * 56, drawYBase - 54, nowMs);
     }
 
-    // Clean pill name tag follows the pet smoothly onto window perches
+    // Startle shock ring when frightened or when tab shakes!
+    if (s.shockPulse > 0.02) {
+      const p = 1 - s.shockPulse;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 198, 108, ${s.shockPulse * 0.85})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(Math.round(s.x), Math.round(drawYBase - 52), 26 + p * 44, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Cute pixel alert badge (!, ?, or blue sweat drop) floating cleanly beside head
+    if (s.alertIcon) {
+      const ax = Math.round(s.x + s.facing * 52);
+      const ay = Math.round(drawYBase - 116 * rigScale + Math.sin(nowMs * 0.014) * 3);
+      ctx.save();
+      if (s.alertIcon === "sweat") {
+        ctx.fillStyle = "#8fd4ff";
+        ctx.strokeStyle = "#1c120e";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay - 9);
+        ctx.quadraticCurveTo(ax + 7, ay + 1, ax, ay + 6);
+        ctx.quadraticCurveTo(ax - 7, ay + 1, ax, ay - 9);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#e8f8ff";
+        ctx.fillRect(ax - 2, ay - 2, 2, 3);
+      } else {
+        ctx.fillStyle = s.alertIcon === "!" ? "#ff6b6b" : "#ffd166";
+        ctx.strokeStyle = "#2b1912";
+        ctx.lineWidth = 2;
+        roundRect(ax - 11, ay - 13, 22, 22, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#2b1912";
+        ctx.font = "900 14px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(s.alertIcon, ax, ay - 1);
+      }
+      ctx.restore();
+    }
+
+    // Clean pill name tag follows the pet smoothly onto window perches & drags
+    const onWindow =
+      s.state === "perch" ||
+      s.state === "perch_sleep" ||
+      s.state === "freeze" ||
+      s.state === "scared" ||
+      s.state === "drag" ||
+      s.state === "climb" ||
+      s.state === "drop";
     if (shadowFade > 0.05) {
-      const onWindow = s.state === "perch" || s.state === "climb" || s.state === "drop";
       const pillY = onWindow ? drawYBase + 24 : floorY + 14;
       ctx.save();
       ctx.globalAlpha = shadowFade;
@@ -644,7 +712,11 @@ function render(nowMs = performance.now()) {
     }
 
     if (s.bubble) {
-      drawSpeechBubble(s.x, drawYBase - 122 * rigScale, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
+      // Keep speech bubble clear of top toolbar when perched high in preview
+      const highPerch = isPreview && onWindow && drawYBase < 320;
+      const bubbleCx = highPerch ? s.x - 138 : s.x;
+      const bubbleY = highPerch ? drawYBase - 24 : drawYBase - 122 * rigScale;
+      drawSpeechBubble(bubbleCx, bubbleY, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
     }
   } else if (s.bubble) {
     drawSpeechBubble(house.x + house.w * 0.5, house.y - 6, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
@@ -761,11 +833,40 @@ function getPetBox() {
   };
 }
 
+let dragCandidate = null; // { startX, startY, active }
+let suppressNextClick = false;
+
+canvas.addEventListener("pointerdown", (e) => {
+  if (!sim || e.button !== 0 || sim.state.heldToy || sim.state.state === "sleep") return;
+  if (rectHit(e.clientX, e.clientY, getPetBox())) {
+    dragCandidate = { startX: e.clientX, startY: e.clientY, active: false };
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without pointer capture
+    }
+  }
+});
+
 canvas.addEventListener("pointermove", (e) => {
   if (!sim) return;
   const x = e.clientX;
   const y = e.clientY;
   sim.updateCursor(x, y);
+
+  if (dragCandidate) {
+    const dist = Math.hypot(x - dragCandidate.startX, y - dragCandidate.startY);
+    if (!dragCandidate.active && dist >= 10) {
+      dragCandidate.active = true;
+      sim.startDrag(x, y);
+      canvas.style.cursor = "grabbing";
+    } else if (dragCandidate.active) {
+      sim.moveDrag(x, y);
+      canvas.style.cursor = "grabbing";
+      if (isPreview) hoverTip = { text: "Drop on the window edge!", x, y };
+      return;
+    }
+  }
 
   if (!isPreview) return;
 
@@ -775,9 +876,8 @@ canvas.addEventListener("pointermove", (e) => {
     canvas.style.cursor = "grabbing";
     hoverTip = { text: "Click anywhere to throw!", x, y };
   } else if (sim.state.state !== "sleep" && rectHit(x, y, petBox)) {
-    canvas.style.cursor = "pointer";
-    hoverTip = { text: `Pet ${sim.state.profile.name} (double-click: belly rub!)`, x, y };
-    if (e.buttons === 1) sim.rubPet();
+    canvas.style.cursor = "grab";
+    hoverTip = { text: `Click to pet · Drag onto window edge!`, x, y };
   } else if (rectHit(x, y, waterBowl)) {
     canvas.style.cursor = "pointer";
     hoverTip = { text: "Give fresh water", x, y };
@@ -803,6 +903,20 @@ canvas.addEventListener("pointermove", (e) => {
   }
 });
 
+canvas.addEventListener("pointerup", (e) => {
+  if (!dragCandidate || !sim) return;
+  const wasActive = dragCandidate.active;
+  dragCandidate = null;
+  if (wasActive) {
+    suppressNextClick = true;
+    sim.endDrag(e.clientX, e.clientY, isPreview ? getPreviewWindowBounds() : sim.state.activeWindow);
+    canvas.style.cursor = "default";
+    positionMenus();
+    updateHud();
+    pushHitboxes(true);
+  }
+});
+
 canvas.addEventListener("dblclick", (e) => {
   if (!sim || sim.state.state === "sleep") return;
   if (rectHit(e.clientX, e.clientY, getPetBox())) {
@@ -814,6 +928,10 @@ canvas.addEventListener("dblclick", (e) => {
 
 canvas.addEventListener("click", (e) => {
   if (!sim) return;
+  if (suppressNextClick) {
+    suppressNextClick = false;
+    return;
+  }
   const x = e.clientX;
   const y = e.clientY;
 
@@ -909,7 +1027,11 @@ if (previewHud) {
     else if (q === "flop") sim.bellyFlop();
     else if (q === "couch") sim.clickCouch();
     else if (q === "climb") sim.climbWindow(isPreview ? getPreviewWindowBounds() : null);
-    else if (q === "sleep") {
+    else if (q === "shake") {
+      if (sim.triggerWindowShake()) {
+        previewShakeMs = 520;
+      }
+    } else if (q === "sleep") {
       if (sim.state.state === "sleep") sim.wakeUp();
       else sim.goToSleep(true);
     } else if (q === "coat") sim.cycleCoat();
@@ -945,6 +1067,9 @@ function loop(nowMs) {
 
   if (elapsed >= minFrameMs - 1) {
     lastFrameMs = nowMs;
+    if (previewShakeMs > 0) {
+      previewShakeMs = Math.max(0, previewShakeMs - elapsed);
+    }
     accumulatorMs += elapsed;
     const stepMs = 1000 / CONFIG.tickHz;
     while (accumulatorMs >= stepMs) {

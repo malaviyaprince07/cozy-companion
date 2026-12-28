@@ -8,7 +8,20 @@ import { CONFIG, computeLayout } from "./config.js";
 import { createPetBrain } from "./brain.js";
 import { COAT_OPTIONS, COAT_PALETTES } from "./rig.js";
 
-const PROTECTED_FROM_CONTEXT = new Set(["eat", "drink", "chase", "fetch", "carry", "climb", "perch", "drop"]);
+const PROTECTED_FROM_CONTEXT = new Set([
+  "eat",
+  "drink",
+  "chase",
+  "fetch",
+  "carry",
+  "climb",
+  "perch",
+  "perch_sleep",
+  "freeze",
+  "scared",
+  "drag",
+  "drop",
+]);
 
 export function createPetSimulation({
   profile = { pet_type: "dog", name: "Buddy", affection: 0 },
@@ -70,7 +83,7 @@ export function createPetSimulation({
     moveSpeedOverride: null,
 
     // Core state machine
-    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch|music|spin|flop|climb|perch|drop
+    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch|music|spin|flop|climb|perch|perch_sleep|freeze|scared|drag|drop
     stateTimerMs: 0,
     walkPhase: 0,
     breathPhase: 0,
@@ -82,10 +95,18 @@ export function createPetSimulation({
     lookTurnTimerMs: 0,
     isZooming: false,
 
-    // Window climbing state (macOS front window bounds or preview target)
+    // Window climbing, drag-drop, & startle/shake reactions
     activeWindow: null,     // { x, y, w, h } | null
-    climbArc: null,         // { startX, startY, endX, endY, progress, durationMs, peakLift }
+    climbArc: null,         // { startX, startY, endX, endY, progress, durationMs, peakLift, napOnLand, freezeOnLand }
     perch: null,            // { minX, maxX, y, patrolDir, phase, moodHopTimerMs, zzzTimerMs }
+    dragSwing: 0,           // pendulum tilt while carried/dragged
+    lastDragX: 0,
+    shiverAmp: 0,           // trembles smoothly when scared/freezing/window shaken
+    shakeCount: 0,          // consecutive jolts on the active window
+    lastShakeMs: -Infinity,
+    alertIcon: null,        // null | "!" | "?" | "sweat"
+    alertTimerMs: 0,
+    shockPulse: 0,          // expanding startle ring alpha/progress
 
     // Sleep & lamp & quiet (quietMode now persists in profile.json!)
     sleepByUser: false,
@@ -263,9 +284,18 @@ export function createPetSimulation({
   }
 
   function walkTo(tx, onArrive = null, speedOverride = null) {
-    if (state.state === "climb" || state.state === "perch" || state.state === "drop") {
+    if (
+      state.state === "climb" ||
+      state.state === "perch" ||
+      state.state === "perch_sleep" ||
+      state.state === "freeze" ||
+      state.state === "scared" ||
+      state.state === "drag" ||
+      state.state === "drop"
+    ) {
       state.climbArc = null;
       state.perch = null;
+      state.shiverAmp = 0;
       state.y = state.layout.floorY + CONFIG.physics.petGroundYOffset;
     }
     const minX = 64;
@@ -744,18 +774,97 @@ export function createPetSimulation({
     return { x: cx, y: cy, w: cw, h };
   }
 
+  function showAlert(icon, durationMs = 1200) {
+    state.alertIcon = icon;
+    state.alertTimerMs = durationMs;
+  }
+
+  function isOnWindow() {
+    return (
+      state.state === "perch" ||
+      state.state === "perch_sleep" ||
+      state.state === "freeze" ||
+      state.state === "scared"
+    );
+  }
+
+  function startleOnWindow(intensity = 1, reason = "move") {
+    if (!isOnWindow()) return false;
+    const t = now();
+    if (t - state.lastShakeMs < 3500) {
+      state.shakeCount += 1;
+    } else {
+      state.shakeCount = 1;
+    }
+    state.lastShakeMs = t;
+    state.shiverAmp = Math.min(1.2, Math.max(state.shiverAmp, intensity));
+    state.shockPulse = 1.0;
+
+    if (intensity >= 0.85 || state.shakeCount >= 2) {
+      showAlert("!", 1350);
+      sfx.squeak();
+      triggerSquash(0.84, 1.18);
+      spawnDust(0, 2);
+      setState("scared", 1150);
+      const lines =
+        reason === "shake"
+          ? ["Whoa! Earthquake!", "Hold still, hold still!", "Eek! Tab is shaking!"]
+          : ["Whoa! Hey, we moved!", "Eek! Don't slide my perch!"];
+      say(lines[Math.floor(rng() * lines.length)], 2200);
+      if (state.shakeCount >= 3 || intensity >= 1.25) {
+        state.shakeCount = 0;
+        dropFromWindow(true);
+      }
+      return true;
+    }
+
+    // Mild nudge: brief balance wobble without full panic
+    showAlert("?", 900);
+    triggerSquash(1.08, 0.92);
+    if (state.state === "perch_sleep") {
+      setState("perch", 0);
+      say("Mmm? Did the tab move?", 1800);
+    } else {
+      say("Whoa, steady!", 1600);
+    }
+    return true;
+  }
+
   function setActiveWindow(bounds) {
+    const prev = state.activeWindow;
     const clean = sanitizeWindowBounds(bounds);
     state.activeWindow = clean;
-    if (state.state === "perch") {
-      if (!clean) {
-        dropFromWindow();
-      } else if (state.perch) {
-        state.perch.minX = clean.x + 56;
-        state.perch.maxX = Math.max(state.perch.minX, clean.x + clean.w - 56);
-        state.perch.y = clean.y;
+    if (!isOnWindow()) return;
+
+    if (!clean) {
+      dropFromWindow(true);
+      return;
+    }
+    if (state.perch) {
+      const dx = prev ? clean.x - prev.x : 0;
+      const dy = prev ? clean.y - prev.y : 0;
+      const moveDist = Math.hypot(dx, dy);
+      state.perch.minX = clean.x + 56;
+      state.perch.maxX = Math.max(state.perch.minX, clean.x + clean.w - 56);
+      state.perch.y = clean.y;
+      state.x = Math.max(state.perch.minX, Math.min(state.perch.maxX, state.x + dx));
+
+      if (moveDist >= 110) {
+        startleOnWindow(1.3, "move");
+      } else if (moveDist >= 34) {
+        startleOnWindow(0.95, "move");
+      } else if (moveDist >= 10) {
+        startleOnWindow(0.55, "move");
       }
     }
+  }
+
+  function triggerWindowShake() {
+    if (!isOnWindow()) {
+      say("Climb onto a window first!", 1800);
+      return false;
+    }
+    return startleOnWindow(0.95, "shake");
   }
 
   function perchMoodLine(mood, type) {
@@ -765,11 +874,11 @@ export function createPetSimulation({
     return "Nice view up here!";
   }
 
-  function climbWindow(customBounds = null) {
+  function climbWindow(customBounds = null, options = {}) {
     state.openMenu = null;
     if (state.state === "sleep") wakeUp();
-    if (state.state === "perch") {
-      dropFromWindow();
+    if (isOnWindow()) {
+      dropFromWindow(false);
       return false;
     }
     const targetWin = sanitizeWindowBounds(customBounds) || state.activeWindow;
@@ -780,9 +889,29 @@ export function createPetSimulation({
     state.activeWindow = targetWin;
     const landMinX = targetWin.x + 56;
     const landMaxX = Math.max(landMinX, targetWin.x + targetWin.w - 56);
-    const landX = Math.max(landMinX, Math.min(landMaxX, state.x < landMinX ? landMinX + 24 : state.x > landMaxX ? landMaxX - 24 : state.x));
+    const landX = Math.max(
+      landMinX,
+      Math.min(
+        landMaxX,
+        typeof options.landX === "number"
+          ? options.landX
+          : state.x < landMinX
+          ? landMinX + 24
+          : state.x > landMaxX
+          ? landMaxX - 24
+          : state.x
+      )
+    );
     const landY = targetWin.y;
     const dist = Math.hypot(landX - state.x, landY - state.y);
+    const roll = rng();
+    const napOnLand =
+      options.forceNap === true ||
+      ((state.mood === "sleepy" || state.mood === "cozy") && roll < 0.55) ||
+      (options.allowRandomNap !== false && roll < 0.22);
+    const freezeOnLand =
+      options.forceFreeze === true || (!napOnLand && options.allowRandomFreeze === true && roll > 0.62);
+
     state.facing = landX >= state.x ? 1 : -1;
     state.climbArc = {
       startX: state.x,
@@ -792,6 +921,8 @@ export function createPetSimulation({
       progress: 0,
       durationMs: Math.max(540, Math.min(920, 420 + dist * 0.62)),
       peakLift: Math.max(56, Math.min(130, Math.abs(state.y - landY) * 0.28 + 48)),
+      napOnLand,
+      freezeOnLand,
     };
     state.perch = {
       minX: landMinX,
@@ -800,10 +931,11 @@ export function createPetSimulation({
       patrolDir: rng() > 0.5 ? 1 : -1,
       phase: 0,
       moodHopTimerMs: 2600 + rng() * 1800,
-      zzzTimerMs: 2400,
+      zzzTimerMs: 1400,
     };
     state.vx = 0;
     state.vy = 0;
+    state.shiverAmp = 0;
     // Playful anticipation crouch before launch!
     triggerSquash(1.16, 0.84);
     spawnDust(0, 3);
@@ -812,8 +944,8 @@ export function createPetSimulation({
     return true;
   }
 
-  function dropFromWindow() {
-    if (state.state !== "perch" && state.state !== "climb") return false;
+  function dropFromWindow(scared = false) {
+    if (state.state !== "climb" && !isOnWindow()) return false;
     const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
     const landX = Math.max(84, Math.min(state.layout.width - 84, state.x));
     state.climbArc = {
@@ -822,14 +954,127 @@ export function createPetSimulation({
       endX: landX,
       endY: groundY,
       progress: 0,
-      durationMs: Math.max(460, Math.min(720, 360 + Math.abs(groundY - state.y) * 0.48)),
-      peakLift: 36,
+      durationMs: Math.max(440, Math.min(720, (scared ? 320 : 360) + Math.abs(groundY - state.y) * 0.45)),
+      peakLift: scared ? 52 : 36,
+      scared,
     };
     state.perch = null;
-    triggerSquash(0.88, 1.14);
+    if (scared) {
+      state.shiverAmp = 0.8;
+      showAlert("!", 900);
+    } else {
+      state.shiverAmp = 0;
+    }
+    triggerSquash(0.86, 1.16);
     sfx.pop();
     setState("drop", 0);
     return true;
+  }
+
+  function startDrag(x, y) {
+    if (state.state === "sleep") wakeUp();
+    state.openMenu = null;
+    state.climbArc = null;
+    state.perch = null;
+    state.vx = 0;
+    state.vy = 0;
+    state.lastDragX = x;
+    state.dragSwing = 0;
+    state.shiverAmp = 0.25;
+    showAlert("?", 800);
+    triggerSquash(0.92, 1.12);
+    sfx.squeak();
+    setState("drag", 0);
+    state.x = Math.max(40, Math.min(state.layout.width - 40, x));
+    state.y = Math.max(72, Math.min(state.layout.floorY + CONFIG.physics.petGroundYOffset, y + 36));
+  }
+
+  function moveDrag(x, y) {
+    if (state.state !== "drag") return;
+    const dx = x - state.lastDragX;
+    state.lastDragX = x;
+    state.dragSwing = Math.max(-0.42, Math.min(0.42, dx * 0.032));
+    if (Math.abs(dx) > 1.2) state.facing = Math.sign(dx);
+    state.x = Math.max(40, Math.min(state.layout.width - 40, x));
+    state.y = Math.max(72, Math.min(state.layout.floorY + CONFIG.physics.petGroundYOffset, y + 36));
+  }
+
+  function endDrag(x, y, windowBounds = state.activeWindow) {
+    if (state.state !== "drag") return false;
+    state.dragSwing = 0;
+    const cleanWin = sanitizeWindowBounds(windowBounds);
+    const nearWindowTop =
+      cleanWin &&
+      x >= cleanWin.x - 24 &&
+      x <= cleanWin.x + cleanWin.w + 24 &&
+      y >= cleanWin.y - 90 &&
+      y <= cleanWin.y + 110;
+
+    if (nearWindowTop) {
+      state.activeWindow = cleanWin;
+      const landMinX = cleanWin.x + 56;
+      const landMaxX = Math.max(landMinX, cleanWin.x + cleanWin.w - 56);
+      const landX = Math.max(landMinX, Math.min(landMaxX, x));
+      state.perch = {
+        minX: landMinX,
+        maxX: landMaxX,
+        y: cleanWin.y,
+        patrolDir: rng() > 0.5 ? 1 : -1,
+        phase: 0,
+        moodHopTimerMs: 2600 + rng() * 1800,
+        zzzTimerMs: 1400,
+      };
+      state.x = landX;
+      state.y = cleanWin.y;
+      const roll = rng();
+      // Real-animal randomized reaction when placed on a tab/window edge!
+      if (roll < 0.34) {
+        // Scared freeze! Wide eyes, tiny shiver, cautious pause before relaxing.
+        state.shiverAmp = 0.85;
+        state.shockPulse = 0.9;
+        showAlert("sweat", 1450);
+        triggerSquash(1.16, 0.84);
+        sfx.squeak();
+        setState("freeze", 1450);
+        say("Eek! Too high... freezing!", 2200);
+      } else if (roll < 0.64 || state.mood === "sleepy" || state.mood === "cozy") {
+        // Cozy tab-bar nap!
+        state.shiverAmp = 0;
+        triggerSquash(1.14, 0.86);
+        spawnSparkle(0, -82);
+        setState("perch_sleep", 0);
+        say("*yaaawn* Oh, warm tab...", 2400);
+      } else {
+        // Confident perch!
+        state.shiverAmp = 0;
+        triggerSquash(1.18, 0.82);
+        spawnSparkle(0, -88);
+        setState("perch", 0);
+        say(perchMoodLine(state.mood, state.profile.pet_type), 2400);
+      }
+      return true;
+    }
+
+    // Released in open air: drop smoothly down to the floor
+    dropFromWindowOrAir();
+    return false;
+  }
+
+  function dropFromWindowOrAir() {
+    const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
+    state.climbArc = {
+      startX: state.x,
+      startY: state.y,
+      endX: Math.max(84, Math.min(state.layout.width - 84, state.x)),
+      endY: groundY,
+      progress: 0,
+      durationMs: Math.max(380, Math.min(680, 280 + Math.abs(groundY - state.y) * 0.5)),
+      peakLift: 22,
+      scared: Math.abs(groundY - state.y) > 180,
+    };
+    state.perch = null;
+    if (state.climbArc.scared) showAlert("!", 700);
+    setState("drop", 0);
   }
 
   function closeMenus() {
@@ -988,9 +1233,27 @@ export function createPetSimulation({
       }
     }
 
-    // Vertical hop gravity + soft landing squash (skip while following window climb/perch/drop arc)
+    // Alert & startle pulse decay
+    if (state.alertTimerMs > 0) {
+      state.alertTimerMs -= dtMs;
+      if (state.alertTimerMs <= 0) state.alertIcon = null;
+    }
+    if (state.shockPulse > 0) {
+      state.shockPulse = Math.max(0, state.shockPulse - dt * 1.9);
+    }
+    if (state.state !== "freeze" && state.state !== "scared" && state.state !== "drag") {
+      state.shiverAmp = Math.max(0, state.shiverAmp - dt * 1.4);
+    }
+
+    // Vertical hop gravity + soft landing squash (skip while following window climb/perch/drag/drop arc)
     const onWindowArc =
-      state.state === "climb" || state.state === "perch" || state.state === "drop";
+      state.state === "climb" ||
+      state.state === "perch" ||
+      state.state === "perch_sleep" ||
+      state.state === "freeze" ||
+      state.state === "scared" ||
+      state.state === "drag" ||
+      state.state === "drop";
     if (!onWindowArc && (state.y < groundY || state.vy < 0)) {
       state.vy += CONFIG.physics.gravity * dt;
       state.y += state.vy * dt;
@@ -1331,11 +1594,28 @@ export function createPetSimulation({
       if (arc.progress >= 1) {
         state.x = arc.endX;
         state.y = arc.endY;
+        const napOnLand = arc.napOnLand;
+        const freezeOnLand = arc.freezeOnLand;
         state.climbArc = null;
-        triggerSquash(1.18, 0.82);
-        spawnSparkle(0, -88);
-        setState("perch", 0);
-        say(perchMoodLine(state.mood, state.profile.pet_type), 2600);
+        if (napOnLand) {
+          triggerSquash(1.15, 0.85);
+          spawnSparkle(0, -82);
+          setState("perch_sleep", 0);
+          say("*yaaawn* Nap on the tab...", 2600);
+        } else if (freezeOnLand) {
+          state.shiverAmp = 0.8;
+          state.shockPulse = 0.9;
+          showAlert("sweat", 1400);
+          triggerSquash(1.16, 0.84);
+          sfx.squeak();
+          setState("freeze", 1400);
+          say("Eek! Too high... freezing!", 2200);
+        } else {
+          triggerSquash(1.18, 0.82);
+          spawnSparkle(0, -88);
+          setState("perch", 0);
+          say(perchMoodLine(state.mood, state.profile.pet_type), 2600);
+        }
       }
     } else if (state.state === "perch" && state.perch) {
       const p = state.perch;
@@ -1369,18 +1649,52 @@ export function createPetSimulation({
       } else if (state.mood === "sleepy" || state.mood === "cozy") {
         p.zzzTimerMs -= dtMs;
         if (p.zzzTimerMs <= 0) {
-          p.zzzTimerMs = 2600;
-          if (state.zzz.length < 4) {
-            state.zzz.push({
-              x: state.x + state.facing * 20,
-              y: state.y - 102,
-              vy: -22,
-              life: 0,
-              maxLife: 1900,
-            });
-          }
+          p.zzzTimerMs = 2400;
+          setState("perch_sleep", 0);
+          say("*curl curl* Cozy ledge...", 2200);
         }
       }
+    } else if (state.state === "perch_sleep" && state.perch) {
+      const p = state.perch;
+      state.y += (p.y - state.y) * Math.min(1, dt * 10);
+      state.breathPhase += dt * 1.3;
+      p.zzzTimerMs -= dtMs;
+      if (p.zzzTimerMs <= 0) {
+        p.zzzTimerMs = 1550;
+        if (state.zzz.length < 5) {
+          state.zzz.push({
+            x: state.x + state.facing * 20,
+            y: state.y - 84,
+            vy: -22,
+            life: 0,
+            maxLife: 1950,
+          });
+        }
+      }
+    } else if (state.state === "freeze") {
+      if (state.perch) state.y += (state.perch.y - state.y) * Math.min(1, dt * 10);
+      state.stateTimerMs -= dtMs;
+      state.shiverAmp = Math.max(0.35, state.shiverAmp * (1 - dt * 0.35));
+      targetTilt = Math.sin(now() * 0.045) * 0.03 * state.shiverAmp;
+      if (state.stateTimerMs <= 0) {
+        state.shiverAmp = 0;
+        setState("perch", 0);
+        say("Okay... actually kinda cozy!", 2000);
+      }
+    } else if (state.state === "scared") {
+      if (state.perch) state.y += (state.perch.y - state.y) * Math.min(1, dt * 10);
+      state.stateTimerMs -= dtMs;
+      state.shiverAmp = Math.max(0.55, state.shiverAmp * (1 - dt * 0.4));
+      targetTilt = Math.sin(now() * 0.06) * 0.08 * state.shiverAmp;
+      if (state.stateTimerMs <= 0) {
+        state.shiverAmp = 0;
+        setState("perch", 0);
+        say("Phew... steady again.", 1800);
+      }
+    } else if (state.state === "drag") {
+      state.dragSwing += (0 - state.dragSwing) * Math.min(1, dt * 7);
+      targetTilt = state.dragSwing;
+      state.walkPhase += dt * 7.5;
     } else if (state.state === "drop" && state.climbArc) {
       const arc = state.climbArc;
       arc.progress = Math.min(1, arc.progress + dtMs / arc.durationMs);
@@ -1389,14 +1703,17 @@ export function createPetSimulation({
       state.x = arc.startX + (arc.endX - arc.startX) * t;
       const baseLine = arc.startY + (arc.endY - arc.startY) * easeIn;
       state.y = baseLine - Math.sin(t * Math.PI) * arc.peakLift;
-      targetTilt = Math.sin(t * Math.PI) * 0.12;
+      targetTilt = Math.sin(t * Math.PI) * (arc.scared ? 0.22 : 0.12);
       if (arc.progress >= 1) {
         state.x = arc.endX;
         state.y = arc.endY;
+        const wasScared = arc.scared;
         state.climbArc = null;
-        triggerSquash(1.2, 0.8);
+        state.shiverAmp = 0;
+        triggerSquash(1.22, 0.78);
         spawnDust(0, 4);
         setState("happy", 900);
+        if (wasScared) say("Phew! Safe floor!", 1800);
       }
     } else if (state.state === "idle") {
       state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * dt);
@@ -1420,7 +1737,12 @@ export function createPetSimulation({
     state.petAlpha += (targetAlpha - state.petAlpha) * fMed;
     const targetSeatY = state.state === "couch" ? -38 : 0;
     state.seatOffsetY += (targetSeatY - state.seatOffsetY) * fMed;
-    const targetSize = state.state === "couch" ? 132 : state.state === "perch" ? 140 : 154;
+    const targetSize =
+      state.state === "couch"
+        ? 132
+        : isOnWindow()
+        ? 140
+        : 154;
     state.visualSize += (targetSize - state.visualSize) * fMed;
     const targetLamp = state.lampOn ? 1 : 0;
     state.lampGlowAlpha += (targetLamp - state.lampGlowAlpha) * fSoft;
@@ -1459,6 +1781,10 @@ export function createPetSimulation({
     setActiveWindow,
     climbWindow,
     dropFromWindow,
+    triggerWindowShake,
+    startDrag,
+    moveDrag,
+    endDrag,
     greetOnLaunch,
     clickWaterBowl,
     clickFoodBowl,

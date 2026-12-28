@@ -241,7 +241,7 @@ assert.ok(mergedMem.q_table["idle:content"].climb_window > 0, "User-learned Q-va
 
 // 20. Window climbing & mood-aware perch + safe meeting drop
 const winBounds = { x: 400, y: 260, w: 460, h: 260 };
-assert.equal(sim.climbWindow(winBounds), true);
+assert.equal(sim.climbWindow(winBounds, { allowRandomNap: false }), true);
 assert.equal(sim.state.state, "climb");
 stepSeconds(sim, 1.4);
 assert.equal(sim.state.state, "perch", "Pet lands smoothly onto window top edge");
@@ -253,4 +253,34 @@ assert.equal(sim.state.state, "drop");
 stepSeconds(sim, 1.2);
 assert.equal(Math.round(sim.state.y), sim.state.layout.floorY + CONFIG.physics.petGroundYOffset);
 
-console.log("All 20 Cozy Companion smoke checks passed.");
+// 21. Drag-and-drop onto window triggers realistic reaction (freeze / perch_sleep / perch)
+sim.startDrag(240, 500);
+assert.equal(sim.state.state, "drag");
+sim.moveDrag(520, 260);
+assert.equal(sim.state.state, "drag");
+assert.equal(sim.endDrag(520, 260, winBounds), true);
+assert.ok(
+  ["freeze", "perch_sleep", "perch"].includes(sim.state.state),
+  "Dropping onto window edge produces freeze, perch_sleep, or perch"
+);
+sim.dropFromWindow();
+stepSeconds(sim, 1.0);
+
+// 22. Climb-to-nap variant curls up on window ledge and spawns Zzz
+assert.equal(sim.climbWindow(winBounds, { forceNap: true }), true);
+stepSeconds(sim, 1.5);
+assert.equal(sim.state.state, "perch_sleep", "Climb-to-nap settles into curled perch_sleep");
+stepSeconds(sim, 1.8);
+assert.ok(sim.state.zzz.length > 0, "Window nap spawns floating Zzz glyphs");
+
+// 23. Window shake & big move startle/tremble reactions
+assert.equal(sim.triggerWindowShake(), true);
+assert.equal(sim.state.state, "scared");
+assert.ok(sim.state.shiverAmp > 0, "Shaking window causes trembling");
+assert.equal(sim.state.alertIcon, "!", "Startled pet shows ! alert icon");
+sim.setActiveWindow({ x: 580, y: 260, w: 460, h: 260 }); // big move (>110 px) jumps off safely
+assert.equal(sim.state.state, "drop", "Large sudden tab move makes pet jump off safely");
+stepSeconds(sim, 1.0);
+assert.equal(Math.round(sim.state.y), sim.state.layout.floorY + CONFIG.physics.petGroundYOffset);
+
+console.log("All 23 Cozy Companion smoke checks passed.");
