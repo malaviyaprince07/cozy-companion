@@ -1,0 +1,15 @@
+{
+  "name": "cozy-companion",
+  "version": "1.0.0",
+  "description": "A cozy pixel-art desktop dog or cat companion built with Tauri 2, plain HTML/CSS/JS, and Python/Pillow.",
+  "type": "module",
+  "scripts": {
+    "dev": "npx @tauri-apps/cli dev",
+    "build": "npx @tauri-apps/cli build",
+    "assets": "python3 tools/make_assets.py && python3 tools/build_realistic_pets.py",
+    "test": "node tests/smoke.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

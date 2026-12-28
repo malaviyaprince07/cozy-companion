@@ -1,0 +1,132 @@
+{
+  "species": "dog",
+  "epsilon": 0.05,
+  "total_decisions": 300,
+  "total_rewards": 160.90000000000026,
+  "q_table": {
+    "coding:content": {
+      "code_watch": 0.35244,
+      "zoomies": 0.0
+    },
+    "idle:content": {
+      "playful_hop": 0.37202,
+      "stroll": 0.066,
+      "rest_idle": 0.3696
+    },
+    "coding:playful": {
+      "rest_idle": 0.077,
+      "code_knock": -0.17622,
+      "code_watch": 0.4729,
+      "stroll": 0.05874,
+      "code_copy": 0.2937,
+      "zoomies": 0.0,
+      "look_around": 0.0
+    },
+    "idle:playful": {
+      "stroll": 0.15763,
+      "look_around": 0.0,
+      "playful_hop": 0.59836,
+      "sniff_bowl": 0.0,
+      "visit_couch": 0.088
+    },
+    "coding:curious": {
+      "code_watch": 0.56686,
+      "playful_hop": 0.0,
+      "code_copy": 0.47239,
+      "sniff_bowl": 0.0,
+      "look_around": 0.0
+    },
+    "idle:curious": {
+      "look_around": 0.0,
+      "stroll": 0.18895,
+      "playful_hop": 0.37202,
+      "visit_couch": 0.088
+    },
+    "idle:sleepy": {
+      "playful_hop": 0.94998,
+      "stroll": 0.29964,
+      "cozy_nap": 0.0,
+      "rest_idle": 0.022,
+      "look_around": 0.0,
+      "visit_couch": 0.38417,
+      "sniff_bowl": 0.0,
+      "zoomies": 0.187
+    },
+    "coding:sleepy": {
+      "look_around": 0.0,
+      "code_watch": 0.89998,
+      "code_knock": -0.32008,
+      "code_copy": 0.74991,
+      "playful_hop": 0.0,
+      "zoomies": 0.0,
+      "stroll": 0.13397,
+      "cozy_nap": 0.0,
+      "sniff_bowl": 0.0,
+      "visit_couch": 0.0,
+      "rest_idle": 0.077
+    }
+  },
+  "counts": {
+    "coding:content": {
+      "code_watch": 2,
+      "zoomies": 1
+    },
+    "idle:content": {
+      "playful_hop": 2,
+      "stroll": 1,
+      "rest_idle": 2
+    },
+    "coding:playful": {
+      "rest_idle": 1,
+      "code_knock": 2,
+      "code_watch": 3,
+      "stroll": 2,
+      "code_copy": 2,
+      "zoomies": 1,
+      "look_around": 1
+    },
+    "idle:playful": {
+      "stroll": 3,
+      "look_around": 3,
+      "playful_hop": 4,
+      "sniff_bowl": 1,
+      "visit_couch": 1
+    },
+    "coding:curious": {
+      "code_watch": 4,
+      "playful_hop": 1,
+      "code_copy": 4,
+      "sniff_bowl": 1,
+      "look_around": 1
+    },
+    "idle:curious": {
+      "look_around": 3,
+      "stroll": 4,
+      "playful_hop": 2,
+      "visit_couch": 1
+    },
+    "idle:sleepy": {
+      "playful_hop": 49,
+      "stroll": 27,
+      "cozy_nap": 20,
+      "rest_idle": 1,
+      "look_around": 7,
+      "visit_couch": 13,
+      "sniff_bowl": 7,
+      "zoomies": 1
+    },
+    "coding:sleepy": {
+      "look_around": 7,
+      "code_watch": 54,
+      "code_knock": 5,
+      "code_copy": 36,
+      "playful_hop": 3,
+      "zoomies": 2,
+      "stroll": 9,
+      "cozy_nap": 5,
+      "sniff_bowl": 1,
+      "visit_couch": 1,
+      "rest_idle": 1
+    }
+  }
+}

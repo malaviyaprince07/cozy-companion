@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Welcome — Cozy Companion</title>
+  <link rel="stylesheet" href="css/onboarding.css" />
+</head>
+<body>
+  <main class="shell">
+    <section id="door-scene" class="scene">
+      <p class="prompt">Someone is waiting outside your door.</p>
+      <button id="door-btn" class="door-btn" aria-label="Open door">
+        <img src="assets/door_closed.png" alt="Wooden front door" />
+        <span class="knob-pulse" aria-hidden="true"></span>
+      </button>
+      <span class="hint">Click the door</span>
+    </section>
+
+    <section id="basket-scene" class="scene hidden">
+      <p class="prompt">Choose your cozy companion</p>
+
+      <div class="choices">
+        <button class="choice selected" data-type="dog">
+          <img src="assets/adopt_dog.png" alt="Golden Pup" />
+          <strong>Golden Pup</strong>
+          <span>Loyal &amp; playful</span>
+        </button>
+
+        <button class="choice" data-type="cat">
+          <img src="assets/adopt_cat.png" alt="Tabby Cat" />
+          <strong>Tabby Cat</strong>
+          <span>Cozy &amp; curious</span>
+        </button>
+      </div>
+
+      <img src="assets/basket.png" class="basket-art" alt="Wicker basket" />
+
+      <div class="name-row">
+        <label for="pet-name">Name</label>
+        <input id="pet-name" type="text" maxlength="16" value="Buddy" autocomplete="off" />
+        <button id="bring-btn" class="primary">Bring Inside</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/onboarding.js"></script>
+</body>
+</html>

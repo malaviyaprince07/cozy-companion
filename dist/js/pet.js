@@ -1,0 +1,875 @@
+/** Cozy Companion core pet simulation engine (pure JS, DOM-free, testable in Node).
+ *
+ * Driven by a real Utility AI brain (dist/js/brain.js) with species temperaments,
+ * anti-loop memory, smooth spring/easing motion, and squash-and-stretch physics.
+ */
+
+import { CONFIG, computeLayout } from "./config.js";
+import { createPetBrain } from "./brain.js";
+
+const PROTECTED_FROM_CONTEXT = new Set(["eat", "drink", "chase", "fetch", "carry"]);
+
+export function createPetSimulation({
+  profile = { pet_type: "dog", name: "Buddy", affection: 0 },
+  width = 1280,
+  height = 800,
+  now = Date.now,
+  rng = Math.random,
+  audio = null,
+  onProfileChange = null,
+} = {}) {
+  const cleanProfile = sanitizeProfile(profile);
+  const layout = computeLayout(width, height);
+  const brain = createPetBrain({ species: cleanProfile.pet_type, rng });
+  const sfx = audio || {
+    doorCreak() {},
+    happyChirp() {},
+    squeak() {},
+    pop() {},
+    knock() {},
+  };
+
+  function sanitizeProfile(p) {
+    const type = p?.pet_type === "cat" ? "cat" : "dog";
+    const fallbackName = type === "cat" ? CONFIG.defaults.catName : CONFIG.defaults.dogName;
+    const rawName = String(p?.name ?? fallbackName).trim().slice(0, CONFIG.defaults.maxNameLen);
+    const affection = Math.max(0, Math.min(CONFIG.limits.maxAffection, Number(p?.affection) || 0));
+    return { pet_type: type, name: rawName || fallbackName, affection };
+  }
+
+  const state = {
+    profile: cleanProfile,
+    layout,
+
+    // Pet transform & butter-smooth spring physics
+    x: layout.house.x + layout.house.w * 0.52,
+    y: layout.floorY + CONFIG.physics.petGroundYOffset,
+    vx: 0,
+    vy: 0,
+    facing: 1,              // 1 = right, -1 = left
+    scaleX: 1,              // squash-and-stretch spring X
+    scaleY: 1,              // squash-and-stretch spring Y
+    scaleVx: 0,
+    scaleVy: 0,
+    tilt: 0,                // smooth interpolated body tilt (radians)
+    shadowScale: 1,         // ground shadow shrinks naturally during hops
+    targetX: null,
+    onArrive: null,
+    moveSpeedOverride: null,
+
+    // Core state machine
+    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch
+    stateTimerMs: 0,
+    walkPhase: 0,
+    breathPhase: 0,
+    blinkTimerMs: 2800 + rng() * 2400,
+    blinking: false,
+    brainDecisionTimerMs: brain.nextDecisionDelayMs(false),
+    mood: "content",
+    lastDecision: null,
+    lookTurnTimerMs: 0,
+    isZooming: false,
+
+    // Sleep & lamp & quiet
+    sleepByUser: false,
+    sleepByContext: false,
+    quietMode: false,
+    lampOn: false,
+
+    // Context awareness
+    contextMode: "idle", // idle|coding|video|meeting
+    contextApp: "",
+    lastKnockMs: -Infinity,
+
+    // Affection cooldown
+    lastAffectionMs: -Infinity,
+
+    // Menus & speech bubble (with smooth pop-in animation state)
+    openMenu: null, // null | "house" | "food"
+    bubble: "",
+    bubbleTimerMs: 0,
+    bubbleAgeMs: 0,
+    msgIdx: 0,
+
+    // Toys & fetch physics
+    heldToy: null, // null | "bone" | "ball" | "bear"
+    thrownToy: null, // { kind, x, y, vx, vy, onFloor, rot }
+    carryingToy: null,
+    cursorX: layout.width * 0.5,
+    cursorY: layout.floorY - 120,
+
+    // Capped particle & kibble lists
+    kibble: [],
+    spilledKibble: 0,
+    pendingKibbleDrops: 0,
+    kibbleDropTimerMs: 0,
+    hearts: [],
+    sparkles: [],
+    zzz: [],
+    zzzSpawnTimerMs: 0,
+    eatBiteTimerMs: 0,
+    lastKnockBeat: 0,
+  };
+
+  function triggerSquash(sx, sy) {
+    state.scaleX = sx;
+    state.scaleY = sy;
+  }
+
+  function say(text, durationMs = CONFIG.limits.bubbleDurationMs) {
+    state.bubble = text;
+    state.bubbleTimerMs = durationMs;
+    state.bubbleAgeMs = 0;
+  }
+
+  function setState(next, durationMs = 0) {
+    state.state = next;
+    state.stateTimerMs = durationMs;
+    if (next !== "walk" && next !== "chase" && next !== "fetch") {
+      state.targetX = null;
+      state.onArrive = null;
+      state.moveSpeedOverride = null;
+      state.isZooming = false;
+    }
+  }
+
+  function spawnHeart(ox = 0, oy = -112) {
+    if (state.hearts.length >= CONFIG.limits.maxHearts) state.hearts.shift();
+    state.hearts.push({
+      x: state.x + ox + (rng() - 0.5) * 28,
+      y: state.y + oy,
+      phase: rng() * Math.PI * 2,
+      vy: -34 - rng() * 18,
+      life: 0,
+      maxLife: 1350 + rng() * 450,
+    });
+  }
+
+  function spawnSparkle(ox = 0, oy = -88) {
+    if (state.sparkles.length >= CONFIG.limits.maxSparkles) state.sparkles.shift();
+    state.sparkles.push({
+      x: state.x + ox + (rng() - 0.5) * 56,
+      y: state.y + oy + (rng() - 0.5) * 28,
+      life: 0,
+      maxLife: 720 + rng() * 350,
+      size: rng() > 0.5 ? 5 : 3,
+    });
+  }
+
+  function spawnZzz() {
+    if (state.zzz.length >= CONFIG.limits.maxZzz) state.zzz.shift();
+    state.zzz.push({
+      x: state.layout.house.x + state.layout.house.w * 0.64 + (rng() - 0.5) * 14,
+      y: state.layout.house.y + state.layout.house.h * 0.34,
+      vy: -24,
+      life: 0,
+      maxLife: 1950,
+    });
+  }
+
+  function hop(power = 1) {
+    const temp = brain.getTemperament();
+    if (state.y >= state.layout.floorY + CONFIG.physics.petGroundYOffset - 2) {
+      state.vy = CONFIG.physics.jumpImpulse * temp.hopMul * power;
+      // Playful anticipation stretch upward on takeoff
+      triggerSquash(0.86, 1.16);
+    }
+  }
+
+  function walkTo(tx, onArrive = null, speedOverride = null) {
+    const minX = 64;
+    const maxX = state.layout.width - 64;
+    state.targetX = Math.max(minX, Math.min(maxX, tx));
+    state.onArrive = onArrive;
+    state.moveSpeedOverride = speedOverride;
+    state.state = "walk";
+    state.stateTimerMs = 0;
+  }
+
+  function updateLamp() {
+    state.lampOn = state.state === "sleep" || state.state === "couch";
+  }
+
+  // --- Organic Autonomous Brain Execution ---
+
+  function executeBrainDecision() {
+    const canKnock =
+      !state.quietMode && now() - state.lastKnockMs >= CONFIG.limits.knockCooldownMs;
+    const decision = brain.decide({
+      contextMode: state.contextMode,
+      quietMode: state.quietMode,
+      canKnock,
+    });
+    state.lastDecision = decision;
+    state.mood = decision.mood;
+
+    const minFreeX = state.layout.foodBowl.x + state.layout.foodBowl.w + 46;
+    const maxFreeX = state.layout.couch.x - 56;
+    const span = Math.max(0, maxFreeX - minFreeX);
+    const temp = brain.getTemperament();
+
+    switch (decision.action) {
+      case "stroll": {
+        if (span > 40) {
+          // Bias toward the species' cozy preferred zone with smooth organic variance
+          const bias = temp.preferredSpot + (rng() - 0.5) * 0.55;
+          const clamped = Math.max(0.05, Math.min(0.95, bias));
+          walkTo(minFreeX + clamped * span);
+        }
+        break;
+      }
+      case "look_around": {
+        state.facing *= -1;
+        state.lookTurnTimerMs = 1100 + rng() * 900;
+        triggerSquash(1.03, 0.97);
+        break;
+      }
+      case "playful_hop": {
+        hop(0.72);
+        spawnSparkle(0, -104);
+        if (rng() < 0.45) spawnHeart(0, -118);
+        setState("happy", 1200);
+        break;
+      }
+      case "zoomies": {
+        if (span > 120) {
+          state.isZooming = true;
+          const farX =
+            state.x < (minFreeX + maxFreeX) * 0.5 ? maxFreeX - 18 : minFreeX + 18;
+          hop(0.65);
+          walkTo(
+            farX,
+            () => {
+              state.isZooming = false;
+              triggerSquash(1.14, 0.88);
+              setState("happy", 1100);
+              spawnSparkle(0, -92);
+            },
+            CONFIG.physics.runSpeed * temp.runSpeedMul
+          );
+        }
+        break;
+      }
+      case "sniff_bowl": {
+        const goFood = brain.drives.hunger >= brain.drives.thirst;
+        const target = goFood
+          ? state.layout.foodBowl.x + state.layout.foodBowl.w * 0.5 + 38
+          : state.layout.waterBowl.x + state.layout.waterBowl.w * 0.5 + 34;
+        walkTo(target, () => {
+          state.facing = -1;
+          setState("watch", 1800);
+          triggerSquash(1.04, 0.96);
+        });
+        break;
+      }
+      case "visit_couch": {
+        walkTo(state.layout.couch.x + state.layout.couch.w * 0.48, () => {
+          setState("couch", 0);
+          updateLamp();
+        });
+        break;
+      }
+      case "code_knock": {
+        if (canKnock) {
+          state.lastKnockMs = now();
+          state.lastKnockBeat = 0;
+          setState("knock", CONFIG.limits.knockDurationMs);
+          sfx.knock();
+          say("Knock knock! Water break?", 4000);
+        }
+        break;
+      }
+      case "code_copy": {
+        setState("copy", CONFIG.limits.copyDurationMs);
+        break;
+      }
+      case "code_watch": {
+        setState("watch", CONFIG.limits.watchDurationMs);
+        break;
+      }
+      case "cozy_nap": {
+        goToSleep(false);
+        break;
+      }
+      default:
+        // rest_idle: stay serene and breathe naturally
+        break;
+    }
+
+    state.brainDecisionTimerMs = brain.nextDecisionDelayMs(decision.action === "rest_idle");
+  }
+
+  // --- Public User Actions ---
+
+  function greetOnLaunch(isFirstAdopt = false) {
+    state.x = state.layout.house.x + state.layout.house.w * 0.52;
+    state.y = state.layout.floorY + CONFIG.physics.petGroundYOffset;
+    setState("happy", CONFIG.limits.happyDurationMs);
+    hop(0.95);
+    sfx.happyChirp(state.profile.pet_type);
+    spawnHeart(0, -120);
+    spawnSparkle(0, -90);
+    say(
+      isFirstAdopt
+        ? `Hi! I'm ${state.profile.name}!`
+        : `Welcome back! ${state.profile.name} missed you.`
+    );
+  }
+
+  function clickWaterBowl() {
+    state.openMenu = null;
+    if (state.heldToy) return;
+    if (state.state === "sleep") wakeUp();
+    brain.notifyInteraction("drink");
+    const tx = state.layout.waterBowl.x + state.layout.waterBowl.w * 0.5 + 34;
+    walkTo(tx, () => {
+      state.facing = -1;
+      setState("drink", CONFIG.limits.drinkDurationMs);
+      triggerSquash(1.06, 0.94);
+    });
+  }
+
+  function clickFoodBowl() {
+    if (state.heldToy) return;
+    if (state.state === "sleep") {
+      state.openMenu = null;
+      wakeUp();
+      return;
+    }
+    state.openMenu = state.openMenu === "food" ? null : "food";
+  }
+
+  function dropPedigree() {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    brain.notifyInteraction("feed");
+    const room = CONFIG.limits.maxKibble - state.kibble.length - state.pendingKibbleDrops;
+    const toAdd = Math.max(0, Math.min(CONFIG.limits.kibblePerDrop, room));
+    state.pendingKibbleDrops += toAdd;
+    state.kibbleDropTimerMs = 0;
+    const tx = state.layout.foodBowl.x + state.layout.foodBowl.w * 0.5 + 38;
+    walkTo(tx, () => {
+      state.facing = -1;
+      setState("eat", 3400);
+      state.eatBiteTimerMs = 380;
+      triggerSquash(1.07, 0.93);
+    });
+  }
+
+  function pickToy(kind = "bone") {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    brain.notifyInteraction("play");
+    state.thrownToy = null;
+    state.carryingToy = null;
+    state.heldToy = kind;
+    hop(0.55);
+    setState("chase", 0);
+    say("Move your cursor, click to throw!", 4200);
+  }
+
+  function updateCursor(x, y) {
+    state.cursorX = Math.max(0, Math.min(state.layout.width, x));
+    state.cursorY = Math.max(0, Math.min(state.layout.height, y));
+  }
+
+  function throwHeldToy(x = state.cursorX, y = state.cursorY) {
+    if (!state.heldToy) return false;
+    const kind = state.heldToy;
+    state.heldToy = null;
+    const targetX = Math.max(48, Math.min(state.layout.width - 48, x));
+    const throwVx = Math.max(-280, Math.min(280, (targetX - state.x) * 0.55));
+    state.thrownToy = {
+      kind,
+      x: targetX,
+      y: Math.min(y, state.layout.floorY - 24),
+      vx: throwVx * 0.35,
+      vy: -145,
+      rot: 0,
+      onFloor: false,
+    };
+    sfx.pop();
+    setState("fetch", 0);
+    say("");
+    return true;
+  }
+
+  function clickHouseLeft() {
+    if (state.heldToy) return;
+    if (state.state === "sleep") {
+      wakeUp();
+      return;
+    }
+    state.openMenu = state.openMenu === "house" ? null : "house";
+  }
+
+  function clickHouseRight() {
+    state.openMenu = null;
+    if (state.heldToy) return;
+    if (state.state === "sleep") {
+      wakeUp();
+    } else {
+      goToSleep(true);
+    }
+  }
+
+  function goToSleep(byUser = true) {
+    state.openMenu = null;
+    state.sleepByUser = byUser;
+    state.sleepByContext = !byUser;
+    brain.notifyInteraction("sleep");
+    const tx = state.layout.house.x + state.layout.house.w * 0.52;
+    walkTo(tx, () => {
+      setState("sleep", 0);
+      state.zzzSpawnTimerMs = 450;
+      updateLamp();
+    });
+  }
+
+  function wakeUp() {
+    state.sleepByUser = false;
+    state.sleepByContext = false;
+    state.zzz.length = 0;
+    setState("happy", CONFIG.limits.happyDurationMs);
+    hop(0.85);
+    sfx.happyChirp(state.profile.pet_type);
+    spawnHeart(0, -118);
+    say("Good morning!");
+    updateLamp();
+  }
+
+  function clickPet() {
+    state.openMenu = null;
+    if (state.heldToy) return;
+    if (state.state === "sleep") return;
+    const t = now();
+    brain.notifyInteraction("pet");
+    sfx.happyChirp(state.profile.pet_type);
+    spawnHeart(-10, -116);
+    spawnHeart(14, -108);
+    spawnSparkle(0, -96);
+    hop(0.8);
+
+    const msg = CONFIG.petMessages[state.msgIdx % CONFIG.petMessages.length];
+    state.msgIdx += 1;
+    say(msg);
+
+    if (t - state.lastAffectionMs >= CONFIG.limits.affectionCooldownMs) {
+      state.lastAffectionMs = t;
+      if (state.profile.affection < CONFIG.limits.maxAffection) {
+        state.profile.affection = Math.min(
+          CONFIG.limits.maxAffection,
+          state.profile.affection + CONFIG.limits.affectionGain
+        );
+        if (onProfileChange) onProfileChange({ ...state.profile });
+      }
+    }
+    if (state.state === "idle" || state.state === "watch" || state.state === "copy") {
+      setState("happy", CONFIG.limits.happyDurationMs);
+    }
+  }
+
+  function clickCouch() {
+    state.openMenu = null;
+    if (state.heldToy) return;
+    if (state.state === "sleep") wakeUp();
+    const tx = state.layout.couch.x + state.layout.couch.w * 0.48;
+    walkTo(tx, () => {
+      setState("couch", 0);
+      triggerSquash(1.08, 0.92);
+      updateLamp();
+    });
+  }
+
+  function toggleQuietMode() {
+    state.openMenu = null;
+    state.quietMode = !state.quietMode;
+    say(state.quietMode ? "Quiet mode on" : "Sounds on", 2400);
+  }
+
+  function closeMenus() {
+    state.openMenu = null;
+  }
+
+  function setProfile(next) {
+    state.profile = sanitizeProfile(next);
+    brain.setSpecies(state.profile.pet_type);
+  }
+
+  function resize(width, height) {
+    state.layout = computeLayout(width, height);
+    const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
+    state.y = Math.min(state.y, groundY);
+    state.x = Math.max(64, Math.min(state.layout.width - 64, state.x));
+    if (state.state === "couch") {
+      state.x = state.layout.couch.x + state.layout.couch.w * 0.48;
+    }
+    if (state.state === "sleep") {
+      state.x = state.layout.house.x + state.layout.house.w * 0.52;
+    }
+  }
+
+  // --- Context Awareness ---
+
+  function applyOsContext(mode, appName = "") {
+    const prevMode = state.contextMode;
+    state.contextMode = mode || "idle";
+    state.contextApp = appName;
+
+    if (PROTECTED_FROM_CONTEXT.has(state.state)) return;
+    if (state.sleepByUser) return;
+
+    if (state.contextMode === "meeting") {
+      if (state.state !== "sleep") goToSleep(false);
+      return;
+    }
+    if (prevMode === "meeting" && state.sleepByContext) {
+      wakeUp();
+      return;
+    }
+
+    if (state.contextMode === "video") {
+      if (state.state !== "couch") clickCouch();
+      return;
+    }
+    if (prevMode === "video" && state.state === "couch") {
+      setState("idle", 0);
+      updateLamp();
+      return;
+    }
+
+    if (state.contextMode === "coding" && state.state === "idle") {
+      const r = rng();
+      const canKnock =
+        !state.quietMode && now() - state.lastKnockMs >= CONFIG.limits.knockCooldownMs;
+      if (r < 0.28 && canKnock) {
+        state.lastKnockMs = now();
+        state.lastKnockBeat = 0;
+        setState("knock", CONFIG.limits.knockDurationMs);
+        sfx.knock();
+        say("Knock knock! Water break?", 4000);
+      } else if (r < 0.64) {
+        setState("copy", CONFIG.limits.copyDurationMs);
+      } else {
+        setState("watch", CONFIG.limits.watchDurationMs);
+      }
+    }
+  }
+
+  // --- Fixed-timestep Butter-Smooth Simulation Tick ---
+
+  function tick(dtMs = 1000 / CONFIG.tickHz) {
+    const dt = Math.min(0.08, dtMs / 1000);
+    const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
+    const temp = brain.getTemperament();
+
+    // Update internal biological drives & mood
+    brain.updateDrives(dt, state.state);
+    state.mood = brain.memory.mood;
+
+    // Dual-harmonic breathing for organic living chest rise
+    state.breathPhase += dt * (state.state === "sleep" ? 1.35 : temp.breathRate);
+
+    // Bubble spring pop-in & timer
+    if (state.bubbleTimerMs > 0) {
+      state.bubbleAgeMs += dtMs;
+      state.bubbleTimerMs -= dtMs;
+      if (state.bubbleTimerMs <= 0) state.bubble = "";
+    }
+
+    // Critically damped squash-and-stretch spring returning smoothly to (1, 1)
+    const k = 190;
+    const damp = 16;
+    state.scaleVx += ((1 - state.scaleX) * k - state.scaleVx * damp) * dt;
+    state.scaleVy += ((1 - state.scaleY) * k - state.scaleVy * damp) * dt;
+    state.scaleX += state.scaleVx * dt;
+    state.scaleY += state.scaleVy * dt;
+
+    // Gentle turn-around look timer
+    if (state.lookTurnTimerMs > 0) {
+      state.lookTurnTimerMs -= dtMs;
+      if (state.lookTurnTimerMs <= 0 && state.state === "idle") {
+        state.facing *= -1;
+      }
+    }
+
+    // Natural blinking
+    state.blinkTimerMs -= dtMs;
+    if (state.blinkTimerMs <= 0) {
+      if (state.blinking) {
+        state.blinking = false;
+        state.blinkTimerMs = 2400 + rng() * 3400;
+      } else {
+        state.blinking = true;
+        state.blinkTimerMs = 135;
+      }
+    }
+
+    // Vertical hop gravity + soft landing squash
+    if (state.y < groundY || state.vy < 0) {
+      state.vy += CONFIG.physics.gravity * dt;
+      state.y += state.vy * dt;
+      if (state.y >= groundY) {
+        const impact = Math.min(1, Math.abs(state.vy) / 360);
+        state.y = groundY;
+        state.vy = 0;
+        triggerSquash(1 + impact * 0.14, 1 - impact * 0.13);
+      }
+    }
+    const heightAboveFloor = Math.max(0, groundY - state.y);
+    state.shadowScale = Math.max(0.55, 1 - heightAboveFloor / 220);
+
+    // Falling kibble pieces
+    if (state.pendingKibbleDrops > 0) {
+      state.kibbleDropTimerMs -= dtMs;
+      if (state.kibbleDropTimerMs <= 0) {
+        state.pendingKibbleDrops -= 1;
+        state.kibbleDropTimerMs = 110;
+        if (state.kibble.length < CONFIG.limits.maxKibble) {
+          state.kibble.push({
+            x: state.layout.foodBowl.x + 18 + rng() * 28,
+            y: state.layout.foodBowl.y - 68 - rng() * 14,
+            vy: 40,
+            settled: false,
+            size: 5,
+          });
+        }
+      }
+    }
+    const bowlSurfaceY = state.layout.foodBowl.y + 11;
+    for (const kItem of state.kibble) {
+      if (!kItem.settled) {
+        kItem.vy += CONFIG.physics.gravity * dt;
+        kItem.y += kItem.vy * dt;
+        if (kItem.y >= bowlSurfaceY) {
+          kItem.y = bowlSurfaceY;
+          kItem.vy = 0;
+          kItem.settled = true;
+        }
+      }
+    }
+
+    // Smooth particles
+    for (let i = state.hearts.length - 1; i >= 0; i--) {
+      const p = state.hearts[i];
+      p.life += dtMs;
+      p.y += p.vy * dt;
+      p.x += Math.sin(p.life * 0.005 + p.phase) * 16 * dt;
+      if (p.life >= p.maxLife) state.hearts.splice(i, 1);
+    }
+    for (let i = state.sparkles.length - 1; i >= 0; i--) {
+      const s = state.sparkles[i];
+      s.life += dtMs;
+      if (s.life >= s.maxLife) state.sparkles.splice(i, 1);
+    }
+    for (let i = state.zzz.length - 1; i >= 0; i--) {
+      const z = state.zzz[i];
+      z.life += dtMs;
+      z.y += z.vy * dt;
+      z.x += Math.sin(z.life * 0.0038) * 16 * dt;
+      if (z.life >= z.maxLife) state.zzz.splice(i, 1);
+    }
+
+    // State machine with smooth easing & velocity damping
+    let targetTilt = 0;
+
+    if (state.state === "walk" && state.targetX !== null) {
+      const dx = state.targetX - state.x;
+      const dist = Math.abs(dx);
+      if (dist <= 5) {
+        state.x = state.targetX;
+        state.vx = 0;
+        triggerSquash(1.06, 0.94);
+        const cb = state.onArrive;
+        state.targetX = null;
+        state.onArrive = null;
+        state.moveSpeedOverride = null;
+        state.isZooming = false;
+        if (cb) cb();
+        else setState("idle", 0);
+      } else {
+        const dir = Math.sign(dx);
+        state.facing = dir;
+        const maxSpeed = state.moveSpeedOverride || CONFIG.physics.walkSpeed * temp.walkSpeedMul;
+        // Smooth ease-out slowdown as pet approaches its goal!
+        const arriveRamp = Math.min(1, dist / 64);
+        const desiredVx = dir * Math.max(36, maxSpeed * arriveRamp);
+        state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * (state.isZooming ? 1.8 : 1) * dt);
+        state.x += state.vx * dt;
+        state.walkPhase += dt * (state.isZooming ? 12.5 : 7.6);
+        targetTilt = Math.sin(state.walkPhase) * (state.isZooming ? 0.065 : 0.036);
+      }
+    } else if (state.state === "chase" && state.heldToy) {
+      const dx = state.cursorX - state.x;
+      if (Math.abs(dx) > 12) {
+        const dir = Math.sign(dx);
+        state.facing = dir;
+        const desiredVx = dir * CONFIG.physics.runSpeed * temp.runSpeedMul;
+        state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * 1.5 * dt);
+        state.x = Math.max(48, Math.min(state.layout.width - 48, state.x + state.vx * dt));
+        state.walkPhase += dt * 11.8;
+        targetTilt = Math.sin(state.walkPhase) * 0.055;
+      } else {
+        state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * dt);
+      }
+      if (state.cursorY < state.y - 170 && Math.abs(dx) < 90 && state.y >= groundY - 1) {
+        hop(1.0);
+      }
+    } else if (state.state === "fetch" && state.thrownToy) {
+      const toy = state.thrownToy;
+      if (!toy.onFloor) {
+        toy.vy += CONFIG.physics.gravity * dt;
+        toy.x = Math.max(40, Math.min(state.layout.width - 40, toy.x + toy.vx * dt));
+        toy.y += toy.vy * dt;
+        toy.rot = (toy.rot || 0) + toy.vx * 0.025 * dt;
+        if (toy.y >= state.layout.floorY - 16) {
+          toy.y = state.layout.floorY - 16;
+          if (Math.abs(toy.vy) > 95) {
+            toy.vy = -toy.vy * CONFIG.physics.bounceDamp;
+            toy.vx *= 0.62;
+          } else {
+            toy.vy = 0;
+            toy.vx = 0;
+            toy.onFloor = true;
+          }
+        }
+      }
+      const dx = toy.x - state.x;
+      if (Math.abs(dx) > 22) {
+        const dir = Math.sign(dx);
+        state.facing = dir;
+        const desiredVx = dir * CONFIG.physics.runSpeed * temp.runSpeedMul;
+        state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * 1.55 * dt);
+        state.x += state.vx * dt;
+        state.walkPhase += dt * 12.2;
+        targetTilt = Math.sin(state.walkPhase) * 0.06;
+      } else if (toy.onFloor) {
+        state.carryingToy = toy.kind;
+        state.thrownToy = null;
+        state.vx = 0;
+        sfx.squeak();
+        hop(0.9);
+        setState("carry", CONFIG.limits.carryDurationMs);
+      }
+    } else if (state.state === "eat") {
+      state.eatBiteTimerMs -= dtMs;
+      if (state.eatBiteTimerMs <= 0) {
+        state.eatBiteTimerMs = 420;
+        if (state.kibble.length > 0) state.kibble.pop();
+        triggerSquash(1.05, 0.94);
+        spawnSparkle(-18, -76);
+      }
+      state.stateTimerMs -= dtMs;
+      if (state.stateTimerMs <= 0) {
+        state.kibble.length = 0;
+        state.spilledKibble = 3;
+        spawnHeart(0, -110);
+        spawnSparkle(0, -90);
+        sfx.happyChirp(state.profile.pet_type);
+        setState("happy", CONFIG.limits.happyDurationMs);
+        say("Yum! Thank you!");
+      }
+    } else if (state.state === "drink") {
+      state.stateTimerMs -= dtMs;
+      if (rng() < 0.08) {
+        spawnSparkle(-18, -68);
+        triggerSquash(1.03, 0.97);
+      }
+      if (state.stateTimerMs <= 0) {
+        spawnHeart(0, -112);
+        sfx.happyChirp(state.profile.pet_type);
+        setState("happy", CONFIG.limits.happyDurationMs);
+        say("Fresh water!");
+      }
+    } else if (state.state === "carry") {
+      state.stateTimerMs -= dtMs;
+      state.walkPhase += dt * 5.2;
+      targetTilt = Math.sin(state.walkPhase) * 0.04;
+      if (state.stateTimerMs <= 0) {
+        state.carryingToy = null;
+        spawnHeart(0, -116);
+        spawnSparkle(0, -92);
+        sfx.happyChirp(state.profile.pet_type);
+        setState("happy", CONFIG.limits.happyDurationMs);
+        say("Good catch!");
+      }
+    } else if (state.state === "happy" || state.state === "copy" || state.state === "watch") {
+      state.stateTimerMs -= dtMs;
+      if (state.state === "happy") targetTilt = Math.sin(state.breathPhase * 2.2) * 0.025;
+      if (state.stateTimerMs <= 0) setState("idle", 0);
+    } else if (state.state === "knock") {
+      state.stateTimerMs -= dtMs;
+      state.lastKnockBeat += dtMs;
+      targetTilt = Math.sin(state.lastKnockBeat * 0.022) * 0.06;
+      if (state.stateTimerMs <= 0) setState("idle", 0);
+    } else if (state.state === "sleep") {
+      state.zzzSpawnTimerMs -= dtMs;
+      if (state.zzzSpawnTimerMs <= 0) {
+        state.zzzSpawnTimerMs = 1150;
+        spawnZzz();
+      }
+    } else if (state.state === "idle") {
+      state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * dt);
+      state.brainDecisionTimerMs -= dtMs;
+      if (state.brainDecisionTimerMs <= 0) {
+        executeBrainDecision();
+      }
+    }
+
+    // Smooth exponential tilt lerp so transitions never snap!
+    state.tilt += (targetTilt - state.tilt) * Math.min(1, dt * 12);
+
+    updateLamp();
+  }
+
+  function getHitboxes() {
+    const boxes = [];
+    const { house, waterBowl, foodBowl, couch } = state.layout;
+    boxes.push({ id: "house", ...house });
+    boxes.push({ id: "water", ...waterBowl });
+    boxes.push({ id: "food", ...foodBowl });
+    boxes.push({ id: "couch", ...couch });
+
+    if (state.state !== "sleep") {
+      boxes.push({
+        id: "pet",
+        x: Math.round(state.x - 58),
+        y: Math.round(state.y - 144),
+        w: 116,
+        h: 144,
+      });
+    }
+    return boxes;
+  }
+
+  return {
+    state,
+    brain,
+    tick,
+    resize,
+    setProfile,
+    greetOnLaunch,
+    clickWaterBowl,
+    clickFoodBowl,
+    dropPedigree,
+    pickToy,
+    updateCursor,
+    throwHeldToy,
+    clickHouseLeft,
+    clickHouseRight,
+    goToSleep,
+    wakeUp,
+    clickPet,
+    clickCouch,
+    toggleQuietMode,
+    closeMenus,
+    applyOsContext,
+    getHitboxes,
+  };
+}
+
+function moveToward(cur, target, maxDelta) {
+  if (cur < target) return Math.min(target, cur + maxDelta);
+  if (cur > target) return Math.max(target, cur - maxDelta);
+  return target;
+}

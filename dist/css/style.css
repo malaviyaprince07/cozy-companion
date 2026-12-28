@@ -1,0 +1,198 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Warm cozy dusk backdrop when opened in a browser (Tauri overlay stays 100% transparent) */
+body.cozy-preview {
+  background:
+    radial-gradient(ellipse at 52% 62%, rgba(255, 184, 112, 0.24), transparent 58%),
+    radial-gradient(ellipse at 82% 48%, rgba(248, 206, 128, 0.16), transparent 46%),
+    linear-gradient(180deg, #1b1d2e 0%, #26253b 46%, #3c2f3f 72%, #2c201a 100%);
+}
+
+#stage {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  cursor: default;
+}
+
+/* Cozy Preview HUD */
+.preview-hud.hidden {
+  display: none;
+}
+
+.status-card {
+  position: fixed;
+  top: 18px;
+  left: 20px;
+  z-index: 15;
+  width: 236px;
+  padding: 12px 14px;
+  background: rgba(255, 248, 232, 0.94);
+  border: 2px solid #301c14;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(14, 10, 12, 0.35), 3px 4px 0 rgba(48, 28, 20, 0.45);
+  color: #301c14;
+}
+
+.status-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.hud-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.hud-mood {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f5dfb2;
+  border: 1.5px solid #301c14;
+}
+
+.affection-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.affection-track {
+  flex: 1;
+  height: 9px;
+  border-radius: 999px;
+  background: #e8d9c0;
+  border: 1.5px solid #301c14;
+  overflow: hidden;
+}
+
+.affection-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ee6878, #f49488);
+  transition: width 260ms ease;
+}
+
+.hud-brain {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #6b4938;
+}
+
+.action-bar {
+  position: fixed;
+  top: 18px;
+  right: 20px;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: min(760px, calc(100vw - 290px));
+  padding: 7px 9px;
+  background: rgba(255, 248, 232, 0.92);
+  border: 2px solid #301c14;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(14, 10, 12, 0.35), 3px 4px 0 rgba(48, 28, 20, 0.45);
+}
+
+.action-bar button {
+  appearance: none;
+  border: 1.5px solid #301c14;
+  background: #fffdf6;
+  color: #301c14;
+  font: 700 12px/1.1 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: transform 90ms ease, background 90ms ease;
+}
+
+.action-bar button:hover {
+  background: #f5dfb2;
+  transform: translateY(-1px);
+}
+
+.action-bar button:active {
+  transform: translateY(1px);
+}
+
+.action-bar button.mode-btn.active {
+  background: #e28d46;
+  color: #fffdf6;
+}
+
+.bar-sep {
+  width: 1.5px;
+  height: 18px;
+  margin: 0 2px;
+  background: rgba(48, 28, 20, 0.25);
+}
+
+/* Popup menus */
+.popup-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 152px;
+  padding: 7px;
+  background: #fff8e8;
+  border: 2px solid #301c14;
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(14, 10, 12, 0.35), 3px 4px 0 rgba(48, 28, 20, 0.4);
+}
+
+.popup-menu.hidden {
+  display: none;
+}
+
+.popup-menu button {
+  appearance: none;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: #301c14;
+  font: 700 13px/1.25 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-align: left;
+  padding: 6px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 90ms ease;
+}
+
+.popup-menu button:hover {
+  background: #f4e2bc;
+  border-color: #301c14;
+}
+
+.popup-menu button.danger:hover {
+  background: #f9d4d0;
+  color: #7c2420;
+}
+
+.menu-sep {
+  height: 1.5px;
+  margin: 2px 4px;
+  background: rgba(48, 28, 20, 0.2);
+}

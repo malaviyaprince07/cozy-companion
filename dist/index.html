@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cozy Companion</title>
+  <link rel="icon" href="data:image/png;base64,iVBORw0KGgo=" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <canvas id="stage" aria-label="Cozy Companion desktop pet"></canvas>
+
+  <!-- Browser preview cozy HUD (automatically hidden inside native Tauri overlay) -->
+  <div id="preview-hud" class="preview-hud hidden">
+    <div class="status-card">
+      <div class="status-top">
+        <span id="hud-name" class="hud-name">Buddy</span>
+        <span id="hud-mood" class="hud-mood">content</span>
+      </div>
+      <div class="affection-row">
+        <span class="affection-label">Bond</span>
+        <div class="affection-track">
+          <div id="hud-affection-fill" class="affection-fill" style="width: 12%"></div>
+        </div>
+        <span id="hud-affection-val" class="affection-val">0</span>
+      </div>
+      <div id="hud-brain" class="hud-brain">Keeping you company quietly</div>
+    </div>
+
+    <div class="action-bar" role="toolbar" aria-label="Pet interactions">
+      <button data-quick="pet">Pet</button>
+      <button data-quick="feed">Feed</button>
+      <button data-quick="water">Water</button>
+      <button data-quick="bone">Fetch</button>
+      <button data-quick="couch">Couch</button>
+      <button data-quick="sleep" id="btn-sleep">Sleep</button>
+      <span class="bar-sep"></span>
+      <button data-quick="ctx-coding" class="mode-btn">Coding</button>
+      <button data-quick="ctx-video" class="mode-btn">Video</button>
+      <button data-quick="ctx-meeting" class="mode-btn">Meeting</button>
+      <span class="bar-sep"></span>
+      <button data-quick="switch-pet" id="btn-species">Switch to Cat</button>
+      <button data-quick="quiet" id="btn-quick-quiet">Sound: On</button>
+    </div>
+  </div>
+
+  <div id="house-menu" class="popup-menu hidden" role="menu">
+    <button data-action="ball">Ball</button>
+    <button data-action="bear">Chew toy</button>
+    <button data-action="bone">Fetch bone</button>
+    <div class="menu-sep"></div>
+    <button data-action="quiet" id="btn-quiet">Quiet mode</button>
+    <button data-action="replay">Replay intro</button>
+    <button data-action="quit" class="danger">Quit</button>
+  </div>
+
+  <div id="food-menu" class="popup-menu hidden" role="menu">
+    <button data-action="pedigree">Drop Pedigree</button>
+    <button data-action="bone">Bone on cursor</button>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

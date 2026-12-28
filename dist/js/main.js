@@ -1,0 +1,834 @@
+/** Overlay renderer, cozy browser preview atmosphere, and Tauri 2 IPC bridge for Cozy Companion. */
+
+import { CONFIG } from "./config.js";
+import { loadAssets } from "./assets.js";
+import { createAudio } from "./audio.js";
+import { createPetSimulation } from "./pet.js";
+
+const tauriCore = window.__TAURI__?.core || null;
+const tauriEvent = window.__TAURI__?.event || null;
+const isPreview = !tauriCore;
+
+if (isPreview) {
+  document.body.classList.add("cozy-preview");
+}
+
+async function invoke(cmd, args = {}) {
+  if (tauriCore?.invoke) return tauriCore.invoke(cmd, args);
+  return null;
+}
+
+function listen(event, handler) {
+  if (tauriEvent?.listen) {
+    tauriEvent.listen(event, (e) => handler(e.payload));
+  }
+}
+
+const canvas = document.getElementById("stage");
+const ctx = canvas.getContext("2d");
+const previewHud = document.getElementById("preview-hud");
+const houseMenu = document.getElementById("house-menu");
+const foodMenu = document.getElementById("food-menu");
+const btnQuiet = document.getElementById("btn-quiet");
+
+const hudName = document.getElementById("hud-name");
+const hudMood = document.getElementById("hud-mood");
+const hudAffFill = document.getElementById("hud-affection-fill");
+const hudAffVal = document.getElementById("hud-affection-val");
+const hudBrain = document.getElementById("hud-brain");
+const btnSleep = document.getElementById("btn-sleep");
+const btnSpecies = document.getElementById("btn-species");
+const btnQuickQuiet = document.getElementById("btn-quick-quiet");
+const modeBtns = [...document.querySelectorAll(".mode-btn")];
+
+if (isPreview && previewHud) {
+  previewHud.classList.remove("hidden");
+}
+
+let dpr = Math.min(2, window.devicePixelRatio || 1);
+let viewW = window.innerWidth;
+let viewH = window.innerHeight;
+let assets = {};
+let sim = null;
+let hoverTip = null; // { text, x, y }
+let activeCtxBtn = null;
+
+// Cozy floating ambient motes for the dusk room preview (capped at 26!)
+const motes = Array.from({ length: 26 }, (_, i) => ({
+  x: (i * 97) % 1400,
+  y: (i * 53) % 520,
+  r: 1.5 + (i % 3) * 0.8,
+  speed: 6 + (i % 5) * 3,
+  phase: i * 0.9,
+}));
+
+const STATE_THOUGHTS = {
+  idle: "Keeping you company quietly",
+  walk: "Wandering over to say hi",
+  chase: "Chasing your cursor!",
+  fetch: "Running to grab the toy!",
+  carry: "Bringing the toy back proudly",
+  eat: "Munching happily on Pedigree",
+  drink: "Taking a refreshing sip",
+  couch: "Cozy movie time with popcorn",
+  sleep: "Curled up dreaming warmly",
+  happy: "So glad you're here!",
+  knock: "Gentle tap — water break?",
+  copy: "Typing along beside you",
+  watch: "Quietly watching you build",
+};
+
+function syncCanvasSize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  canvas.width = Math.round(viewW * dpr);
+  canvas.height = Math.round(viewH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (sim) sim.resize(viewW, viewH);
+}
+
+function rectHit(x, y, r) {
+  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
+function positionMenus() {
+  if (!sim) return;
+  const { openMenu, layout } = sim.state;
+  btnQuiet.textContent = sim.state.quietMode ? "Sounds on" : "Quiet mode";
+
+  if (openMenu === "house") {
+    houseMenu.classList.remove("hidden");
+    houseMenu.style.left = `${Math.max(12, layout.house.x + 18)}px`;
+    houseMenu.style.top = `${Math.max(12, layout.house.y - 210)}px`;
+  } else {
+    houseMenu.classList.add("hidden");
+  }
+
+  if (openMenu === "food") {
+    foodMenu.classList.remove("hidden");
+    foodMenu.style.left = `${Math.max(12, layout.foodBowl.x - 18)}px`;
+    foodMenu.style.top = `${Math.max(12, layout.foodBowl.y - 88)}px`;
+  } else {
+    foodMenu.classList.add("hidden");
+  }
+}
+
+function updateHud() {
+  if (!isPreview || !sim) return;
+  const s = sim.state;
+  hudName.textContent = s.profile.name;
+  hudMood.textContent = s.mood || "content";
+  hudAffFill.style.width = `${Math.max(4, s.profile.affection)}%`;
+  hudAffVal.textContent = String(s.profile.affection);
+  hudBrain.textContent = STATE_THOUGHTS[s.state] || "Hanging out with you";
+  btnSleep.textContent = s.state === "sleep" ? "Wake" : "Sleep";
+  btnSpecies.textContent = s.profile.pet_type === "dog" ? "Switch to Cat" : "Switch to Dog";
+  btnQuickQuiet.textContent = s.quietMode ? "Sound: Off" : "Sound: On";
+}
+
+function getAllHitboxes() {
+  const boxes = sim.getHitboxes();
+  for (const el of [houseMenu, foodMenu]) {
+    if (!el.classList.contains("hidden")) {
+      const r = el.getBoundingClientRect();
+      boxes.push({
+        id: el.id,
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      });
+    }
+  }
+  return boxes;
+}
+
+let lastHitboxPush = 0;
+function pushHitboxes(force = false) {
+  if (isPreview) return;
+  const now = performance.now();
+  if (!force && now - lastHitboxPush < 90) return;
+  lastHitboxPush = now;
+  invoke("update_hitboxes", {
+    hitboxes: getAllHitboxes(),
+    captureAll: Boolean(sim.state.heldToy || sim.state.openMenu),
+    trackCursor: Boolean(sim.state.heldToy),
+  }).catch(() => {});
+}
+
+// --- Rendering Helpers ---
+
+function roundRect(x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function drawCozyRoomBackdrop(floorY, nowMs) {
+  if (!isPreview) return;
+
+  // Soft arched dusk window glow in the center background
+  const winW = Math.min(460, viewW * 0.42);
+  const winH = Math.min(260, floorY * 0.46);
+  const wx = Math.round((viewW - winW) / 2);
+  const wy = Math.round(Math.max(88, floorY - winH - 110));
+
+  const sky = ctx.createLinearGradient(wx, wy, wx, wy + winH);
+  sky.addColorStop(0, "#1d2642");
+  sky.addColorStop(0.55, "#423a5c");
+  sky.addColorStop(0.85, "#a66258");
+  sky.addColorStop(1, "#e6a46c");
+  ctx.save();
+  roundRect(wx, wy, winW, winH, 16);
+  ctx.fillStyle = sky;
+  ctx.fill();
+  ctx.strokeStyle = "#3a251c";
+  ctx.lineWidth = 8;
+  ctx.stroke();
+
+  // Window mullions
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(wx + winW / 2, wy);
+  ctx.lineTo(wx + winW / 2, wy + winH);
+  ctx.moveTo(wx, wy + winH * 0.56);
+  ctx.lineTo(wx + winW, wy + winH * 0.56);
+  ctx.stroke();
+
+  // Tiny twinkling stars inside the dusk window
+  for (let i = 0; i < 12; i++) {
+    const sx = wx + 28 + ((i * 73) % (winW - 56));
+    const sy = wy + 22 + ((i * 41) % (winH * 0.45));
+    const tw = 0.4 + 0.6 * Math.abs(Math.sin(nowMs * 0.0016 + i * 1.7));
+    ctx.fillStyle = `rgba(255, 248, 214, ${tw})`;
+    ctx.fillRect(sx, sy, i % 3 === 0 ? 3 : 2, i % 3 === 0 ? 3 : 2);
+  }
+
+  // Soft crescent moon
+  ctx.fillStyle = "#fff4cc";
+  ctx.beginPath();
+  ctx.arc(wx + winW - 64, wy + 52, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#222b49";
+  ctx.beginPath();
+  ctx.arc(wx + winW - 56, wy + 47, 15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Wooden window sill
+  ctx.fillStyle = "#5c3b28";
+  ctx.strokeStyle = "#2b1912";
+  ctx.lineWidth = 2.5;
+  roundRect(wx - 12, wy + winH - 2, winW + 24, 14, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Warm floating ambient dust motes
+  for (const m of motes) {
+    const mx = ((m.x + nowMs * 0.006 * (m.speed / 10)) % (viewW + 40)) - 20;
+    const my = (m.y + Math.sin(nowMs * 0.0009 + m.phase) * 14) % Math.max(120, floorY - 40);
+    const alpha = 0.16 + 0.14 * Math.sin(nowMs * 0.002 + m.phase);
+    ctx.fillStyle = `rgba(255, 232, 174, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Warm wooden baseboard & floorboards right under the pet world!
+  ctx.fillStyle = "#4b3022";
+  ctx.fillRect(0, floorY - 12, viewW, 12);
+  ctx.fillStyle = "#623f2c";
+  ctx.fillRect(0, floorY - 12, viewW, 3);
+
+  const floorGrad = ctx.createLinearGradient(0, floorY, 0, viewH);
+  floorGrad.addColorStop(0, "#6d4731");
+  floorGrad.addColorStop(0.55, "#4c3021");
+  floorGrad.addColorStop(1, "#2f1d14");
+  ctx.fillStyle = floorGrad;
+  ctx.fillRect(0, floorY, viewW, viewH - floorY);
+
+  // Subtle plank seam lines
+  ctx.strokeStyle = "rgba(32, 18, 12, 0.35)";
+  ctx.lineWidth = 1.5;
+  for (let py = floorY + 22; py < viewH; py += 26) {
+    ctx.beginPath();
+    ctx.moveTo(0, py);
+    ctx.lineTo(viewW, py);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, floorY);
+  ctx.lineTo(viewW, floorY);
+  ctx.stroke();
+}
+
+function drawGroundShadow(cx, cy, rx, ry, alpha = 0.24) {
+  ctx.save();
+  ctx.fillStyle = `rgba(22, 12, 8, ${alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(Math.round(cx), Math.round(cy), Math.round(rx), Math.round(ry), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawToySprite(kind, x, y, size = 34, rot = 0) {
+  const key = kind === "ball" ? "toyBall" : kind === "bear" ? "toyBear" : "toyBone";
+  const img = assets[key];
+  if (!img) return;
+  if (!rot) {
+    ctx.drawImage(img, Math.round(x - size / 2), Math.round(y - size / 2), size, size);
+    return;
+  }
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.rotate(rot);
+  ctx.drawImage(img, -size / 2, -size / 2, size, size);
+  ctx.restore();
+}
+
+function drawSpeechBubble(cx, bottomY, text, ageMs = 200, remainMs = 1000) {
+  if (!text) return;
+  const popIn = Math.min(1, ageMs / 160);
+  const popScale = 0.85 + 0.15 * (1 - Math.pow(1 - popIn, 3));
+  const fadeOut = remainMs < 320 ? Math.max(0, remainMs / 320) : 1;
+  ctx.save();
+  ctx.globalAlpha = Math.min(popIn, fadeOut);
+  ctx.translate(Math.round(cx), Math.round(bottomY));
+  ctx.scale(popScale, popScale);
+  ctx.translate(-Math.round(cx), -Math.round(bottomY));
+
+  ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  const tw = ctx.measureText(text).width;
+  const padX = 13;
+  const bw = tw + padX * 2;
+  const bh = 32;
+  const x0 = Math.max(12, Math.min(viewW - bw - 12, Math.round(cx - bw / 2)));
+  const y0 = Math.max(82, Math.round(bottomY - bh));
+
+  ctx.fillStyle = "rgba(24, 14, 10, 0.28)";
+  roundRect(x0 + 2, y0 + 3, bw, bh, 7);
+  ctx.fill();
+
+  ctx.fillStyle = "#fff8e8";
+  ctx.strokeStyle = "#301c14";
+  ctx.lineWidth = 2;
+  roundRect(x0, y0, bw, bh, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  const tx = Math.max(x0 + 14, Math.min(x0 + bw - 14, Math.round(cx)));
+  ctx.beginPath();
+  ctx.moveTo(tx - 6, y0 + bh - 1);
+  ctx.lineTo(tx + 6, y0 + bh - 1);
+  ctx.lineTo(tx, y0 + bh + 7);
+  ctx.closePath();
+  ctx.fillStyle = "#fff8e8";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(tx - 6, y0 + bh);
+  ctx.lineTo(tx, y0 + bh + 7);
+  ctx.lineTo(tx + 6, y0 + bh);
+  ctx.stroke();
+
+  ctx.fillStyle = "#301c14";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x0 + padX, y0 + bh / 2 + 1);
+  ctx.restore();
+}
+
+function drawNamePill(cx, y, name) {
+  ctx.save();
+  ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  const tw = ctx.measureText(name).width;
+  const bw = tw + 14;
+  const bh = 18;
+  const x0 = Math.round(cx - bw / 2);
+  ctx.fillStyle = "rgba(255, 248, 232, 0.94)";
+  ctx.strokeStyle = "#301c14";
+  ctx.lineWidth = 1.5;
+  roundRect(x0, Math.round(y), bw, bh, 999);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#301c14";
+  ctx.textBaseline = "middle";
+  ctx.fillText(name, x0 + 7, Math.round(y) + bh / 2 + 0.5);
+  ctx.restore();
+}
+
+function drawHoverTip(tip) {
+  if (!tip) return;
+  ctx.save();
+  ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  const tw = ctx.measureText(tip.text).width;
+  const bw = tw + 14;
+  const bh = 22;
+  const x0 = Math.max(8, Math.min(viewW - bw - 8, Math.round(tip.x - bw / 2)));
+  const y0 = Math.max(8, Math.round(tip.y - 34));
+  ctx.fillStyle = "rgba(32, 20, 14, 0.86)";
+  roundRect(x0, y0, bw, bh, 6);
+  ctx.fill();
+  ctx.fillStyle = "#fff4dc";
+  ctx.textBaseline = "middle";
+  ctx.fillText(tip.text, x0 + 7, y0 + bh / 2 + 0.5);
+  ctx.restore();
+}
+
+function drawTinyKeyboard(cx, y) {
+  ctx.save();
+  ctx.fillStyle = "#f2ece2";
+  ctx.strokeStyle = "#301c14";
+  ctx.lineWidth = 1.8;
+  roundRect(cx - 24, y, 48, 16, 3);
+  ctx.fill();
+  ctx.stroke();
+  const active = Math.floor(performance.now() / 110) % 6;
+  for (let i = 0; i < 6; i++) {
+    ctx.fillStyle = i === active ? "#e89a56" : "#6e5c52";
+    ctx.fillRect(cx - 19 + i * 6.5, y + 4, 4.5, 3.5);
+    ctx.fillRect(cx - 17 + i * 6, y + 9.5, 4, 3);
+  }
+  ctx.restore();
+}
+
+function selectPetFrameCol(s) {
+  const { cols } = CONFIG.sprite;
+  switch (s.state) {
+    case "walk":
+    case "chase":
+    case "fetch":
+      return cols.walk;
+    case "eat":
+    case "drink":
+      return cols.eat;
+    case "happy":
+      return cols.happy;
+    case "couch":
+      return cols.watch;
+    case "sleep":
+      return cols.sleep;
+    case "copy":
+    case "knock":
+      return Math.floor(performance.now() / 220) % 2 === 0 ? cols.walk : cols.idle;
+    case "carry":
+      return cols.happy;
+    default:
+      return cols.idle;
+  }
+}
+
+function render(nowMs = performance.now()) {
+  ctx.clearRect(0, 0, viewW, viewH);
+  const s = sim.state;
+  const { house, waterBowl, foodBowl, couch, lamp, floorY } = s.layout;
+
+  drawCozyRoomBackdrop(floorY, nowMs);
+
+  // Warm radial lamp pool when ON
+  if (s.lampOn) {
+    const lx = lamp.x + lamp.w * 0.5;
+    const ly = lamp.y + 34;
+    const lGrad = ctx.createRadialGradient(lx, ly, 12, lx, ly + 40, 210);
+    lGrad.addColorStop(0, "rgba(255, 224, 134, 0.34)");
+    lGrad.addColorStop(0.55, "rgba(255, 200, 110, 0.12)");
+    lGrad.addColorStop(1, "rgba(255, 200, 110, 0)");
+    ctx.fillStyle = lGrad;
+    ctx.beginPath();
+    ctx.arc(lx, ly + 40, 210, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Pulsing warm glow behind sleeping house
+  if (s.state === "sleep") {
+    const pulse = 0.28 + 0.1 * Math.sin(nowMs * 0.003);
+    const gx = house.x + house.w * 0.76;
+    const gy = house.y + house.h * 0.72;
+    const grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, 115);
+    grad.addColorStop(0, `rgba(255, 224, 128, ${pulse})`);
+    grad.addColorStop(1, "rgba(255, 224, 128, 0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(gx, gy, 115, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Grounded contact shadows under EVERY object
+  drawGroundShadow(waterBowl.x + waterBowl.w / 2, floorY + 2, 30, 6, 0.26);
+  drawGroundShadow(house.x + house.w / 2, floorY + 3, 98, 12, 0.34);
+  drawGroundShadow(foodBowl.x + foodBowl.w / 2, floorY + 2, 30, 6, 0.26);
+  drawGroundShadow(couch.x + couch.w / 2, floorY + 3, 82, 11, 0.34);
+  drawGroundShadow(lamp.x + lamp.w / 2, floorY + 2, 22, 6, 0.28);
+
+  // Water bowl, House, Food bowl
+  if (assets.bowlWater) ctx.drawImage(assets.bowlWater, waterBowl.x, waterBowl.y);
+
+  const houseKey =
+    s.state === "sleep"
+      ? s.profile.pet_type === "cat"
+        ? "houseSleepCat"
+        : "houseSleepDog"
+      : "house";
+  if (assets[houseKey]) ctx.drawImage(assets[houseKey], house.x, house.y);
+
+  if (assets.bowlFood) ctx.drawImage(assets.bowlFood, foodBowl.x, foodBowl.y);
+
+  // Kibble inside bowl + spilled crumbs beside bowl
+  ctx.fillStyle = "#7a4a2a";
+  for (const k of s.kibble) {
+    ctx.fillRect(Math.round(k.x), Math.round(k.y), k.size, k.size);
+    ctx.fillStyle = "#9b643c";
+    ctx.fillRect(Math.round(k.x), Math.round(k.y), 2, 2);
+    ctx.fillStyle = "#7a4a2a";
+  }
+  if (s.spilledKibble > 0) {
+    const spots = [
+      [foodBowl.x - 10, floorY - 4],
+      [foodBowl.x - 20, floorY - 2],
+      [foodBowl.x + foodBowl.w + 5, floorY - 3],
+    ];
+    for (let i = 0; i < Math.min(s.spilledKibble, spots.length); i++) {
+      const [sx, sy] = spots[i];
+      ctx.fillStyle = "#5c341c";
+      ctx.fillRect(sx, sy, 5, 4);
+      ctx.fillStyle = "#8a5432";
+      ctx.fillRect(sx + 1, sy, 3, 2);
+    }
+  }
+
+  // Couch & Floor Lamp
+  if (assets.couch) ctx.drawImage(assets.couch, couch.x, couch.y);
+  const lampImg = s.lampOn ? assets.lampOn : assets.lampOff;
+  if (lampImg) ctx.drawImage(lampImg, lamp.x, lamp.y);
+
+  // Pet Sprite
+  if (s.state !== "sleep" && assets.pets) {
+    const cell = CONFIG.sprite.cell;
+    const row = CONFIG.sprite.rows[s.profile.pet_type] ?? 0;
+    const col = selectPetFrameCol(s);
+    const breathWave = Math.sin(s.breathPhase) + 0.35 * Math.sin(s.breathPhase * 2);
+    const breathScaleY = 1 + breathWave * 0.014;
+    const breathScaleX = 1 - breathWave * 0.008;
+    const isWalking =
+      s.state === "walk" || s.state === "chase" || s.state === "fetch" || s.state === "carry";
+    const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * -6 : 0;
+    const drawYBase = s.state === "couch" ? s.y - 38 : s.y;
+    const drawSize = s.state === "couch" ? 132 : 154;
+
+    if (s.state !== "couch") {
+      drawGroundShadow(s.x, floorY + 2, 46 * s.shadowScale, 9 * s.shadowScale, 0.28 * s.shadowScale);
+    }
+
+    ctx.save();
+    ctx.translate(Math.round(s.x), Math.round(drawYBase + walkBob));
+    ctx.rotate(s.tilt);
+    ctx.scale(s.facing * -1 * s.scaleX * breathScaleX, s.scaleY * breathScaleY);
+    ctx.drawImage(
+      assets.pets,
+      col * cell,
+      row * cell,
+      cell,
+      cell,
+      -drawSize / 2,
+      -drawSize,
+      drawSize,
+      drawSize
+    );
+    ctx.restore();
+
+    if (s.state === "carry" && s.carryingToy) {
+      drawToySprite(s.carryingToy, s.x + s.facing * 24, drawYBase - 54 + walkBob, 36);
+    }
+    if (s.state === "copy") {
+      drawTinyKeyboard(s.x + s.facing * 32, drawYBase - 24);
+    }
+
+    // Clean pill name tag sitting gently BELOW the paws/shadow (never covering Buddy's cute fur!)
+    if (s.state !== "couch") {
+      drawNamePill(s.x, floorY + 14, s.profile.name);
+    }
+
+    if (s.bubble) {
+      drawSpeechBubble(s.x, drawYBase - drawSize + 2, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
+    }
+  } else if (s.bubble) {
+    drawSpeechBubble(house.x + house.w * 0.5, house.y - 6, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
+  }
+
+  // Thrown toy (with spin!) or toy attached to cursor
+  if (s.thrownToy) {
+    drawToySprite(s.thrownToy.kind, s.thrownToy.x, s.thrownToy.y, 34, s.thrownToy.rot || 0);
+  }
+  if (s.heldToy) {
+    drawToySprite(s.heldToy, s.cursorX, s.cursorY, 34);
+  }
+
+  // Floating pixel hearts, sparkles, Zzz
+  if (assets.heart) {
+    for (const h of s.hearts) {
+      const alpha = Math.max(0, 1 - h.life / h.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(assets.heart, Math.round(h.x - 10), Math.round(h.y - 10), 20, 20);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  for (const sp of s.sparkles) {
+    const alpha = Math.max(0, 1 - sp.life / sp.maxLife);
+    ctx.fillStyle = `rgba(255, 232, 138, ${alpha})`;
+    ctx.fillRect(Math.round(sp.x), Math.round(sp.y), sp.size, sp.size);
+  }
+
+  if (assets.zzz) {
+    for (const z of s.zzz) {
+      const alpha = Math.max(0, 1 - z.life / z.maxLife);
+      const sz = 14 + (z.life / z.maxLife) * 8;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(assets.zzz, Math.round(z.x), Math.round(z.y), sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if (isPreview) drawHoverTip(hoverTip);
+}
+
+// --- Input & Quick Controls ---
+
+function getPetBox() {
+  return {
+    x: sim.state.x - 58,
+    y: sim.state.y - 148,
+    w: 116,
+    h: 148,
+  };
+}
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!sim) return;
+  const x = e.clientX;
+  const y = e.clientY;
+  sim.updateCursor(x, y);
+
+  if (!isPreview) return;
+
+  const { house, waterBowl, foodBowl, couch } = sim.state.layout;
+  const petBox = getPetBox();
+  if (sim.state.heldToy) {
+    canvas.style.cursor = "grabbing";
+    hoverTip = { text: "Click anywhere to throw!", x, y };
+  } else if (sim.state.state !== "sleep" && rectHit(x, y, petBox)) {
+    canvas.style.cursor = "pointer";
+    hoverTip = { text: `Pet ${sim.state.profile.name}`, x, y };
+  } else if (rectHit(x, y, waterBowl)) {
+    canvas.style.cursor = "pointer";
+    hoverTip = { text: "Give fresh water", x, y };
+  } else if (rectHit(x, y, foodBowl)) {
+    canvas.style.cursor = "pointer";
+    hoverTip = { text: "Food & Pedigree menu", x, y };
+  } else if (rectHit(x, y, house)) {
+    canvas.style.cursor = "pointer";
+    hoverTip = { text: sim.state.state === "sleep" ? "Wake up" : "Toys & menu (Right-click: Sleep)", x, y };
+  } else if (rectHit(x, y, couch)) {
+    canvas.style.cursor = "pointer";
+    hoverTip = { text: "Couch & popcorn", x, y };
+  } else {
+    canvas.style.cursor = "default";
+    hoverTip = null;
+  }
+});
+
+canvas.addEventListener("click", (e) => {
+  if (!sim) return;
+  const x = e.clientX;
+  const y = e.clientY;
+
+  if (sim.state.heldToy) {
+    sim.throwHeldToy(x, y);
+    positionMenus();
+    updateHud();
+    pushHitboxes(true);
+    return;
+  }
+
+  const { house, waterBowl, foodBowl, couch, floorY } = sim.state.layout;
+  const petBox = getPetBox();
+
+  // Pet priority: petting Buddy wins even when he stands in front of his house!
+  if (sim.state.state !== "sleep" && rectHit(x, y, petBox)) sim.clickPet();
+  else if (rectHit(x, y, waterBowl)) sim.clickWaterBowl();
+  else if (rectHit(x, y, foodBowl)) sim.clickFoodBowl();
+  else if (rectHit(x, y, house)) sim.clickHouseLeft();
+  else if (rectHit(x, y, couch)) sim.clickCouch();
+  else {
+    sim.closeMenus();
+    // In browser preview, clicking empty floor calls Buddy playfully over!
+    if (isPreview && sim.state.state !== "sleep" && y > floorY - 120) {
+      sim.updateCursor(x, y);
+      sim.state.targetX = Math.max(80, Math.min(viewW - 80, x));
+      sim.state.onArrive = null;
+      sim.state.state = "walk";
+    }
+  }
+
+  positionMenus();
+  updateHud();
+  pushHitboxes(true);
+});
+
+canvas.addEventListener("contextmenu", (e) => {
+  if (!sim) return;
+  e.preventDefault();
+  if (rectHit(e.clientX, e.clientY, sim.state.layout.house)) {
+    sim.clickHouseRight();
+    positionMenus();
+    updateHud();
+    pushHitboxes(true);
+  }
+});
+
+houseMenu.addEventListener("click", (e) => {
+  const action = e.target?.dataset?.action;
+  if (!action || !sim) return;
+  if (action === "ball") sim.pickToy("ball");
+  else if (action === "bear") sim.pickToy("bear");
+  else if (action === "bone") sim.pickToy("bone");
+  else if (action === "quiet") sim.toggleQuietMode();
+  else if (action === "replay") {
+    if (tauriCore) invoke("reset_onboarding").catch(() => {});
+    else window.location.href = "onboarding.html";
+  } else if (action === "quit") {
+    if (tauriCore) invoke("quit_app").catch(() => {});
+    else sim.goToSleep(true);
+  }
+  positionMenus();
+  updateHud();
+  pushHitboxes(true);
+});
+
+foodMenu.addEventListener("click", (e) => {
+  const action = e.target?.dataset?.action;
+  if (!action || !sim) return;
+  if (action === "pedigree") sim.dropPedigree();
+  else if (action === "bone") sim.pickToy("bone");
+  positionMenus();
+  updateHud();
+  pushHitboxes(true);
+});
+
+if (previewHud) {
+  previewHud.addEventListener("click", (e) => {
+    const q = e.target?.dataset?.quick;
+    if (!q || !sim) return;
+
+    if (q === "pet") sim.clickPet();
+    else if (q === "feed") sim.dropPedigree();
+    else if (q === "water") sim.clickWaterBowl();
+    else if (q === "bone") sim.pickToy("bone");
+    else if (q === "couch") sim.clickCouch();
+    else if (q === "sleep") {
+      if (sim.state.state === "sleep") sim.wakeUp();
+      else sim.goToSleep(true);
+    } else if (q === "quiet") sim.toggleQuietMode();
+    else if (q === "switch-pet") {
+      const nextType = sim.state.profile.pet_type === "dog" ? "cat" : "dog";
+      const nextName = nextType === "cat" ? "Mochi" : "Buddy";
+      sim.setProfile({ pet_type: nextType, name: nextName, affection: sim.state.profile.affection });
+      sim.greetOnLaunch(true);
+    } else if (q.startsWith("ctx-")) {
+      const mode = q.replace("ctx-", "");
+      const toggleOff = activeCtxBtn === mode;
+      activeCtxBtn = toggleOff ? null : mode;
+      modeBtns.forEach((b) => b.classList.toggle("active", b.dataset.quick === `ctx-${activeCtxBtn}`));
+      sim.applyOsContext(toggleOff ? "idle" : mode, toggleOff ? "Finder" : mode);
+    }
+
+    positionMenus();
+    updateHud();
+  });
+}
+
+// --- Fixed-timestep Loop (60 fps awake / 10 fps sleeping) ---
+
+let lastFrameMs = performance.now();
+let accumulatorMs = 0;
+let lastHudMs = 0;
+
+function loop(nowMs) {
+  const targetFps = sim.state.state === "sleep" ? CONFIG.sleepFps : CONFIG.awakeFps;
+  const minFrameMs = 1000 / targetFps;
+  const elapsed = Math.min(200, nowMs - lastFrameMs);
+
+  if (elapsed >= minFrameMs - 1) {
+    lastFrameMs = nowMs;
+    accumulatorMs += elapsed;
+    const stepMs = 1000 / CONFIG.tickHz;
+    while (accumulatorMs >= stepMs) {
+      sim.tick(stepMs);
+      accumulatorMs -= stepMs;
+    }
+    render(nowMs);
+    pushHitboxes(false);
+    if (isPreview && nowMs - lastHudMs > 250) {
+      lastHudMs = nowMs;
+      updateHud();
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+// --- Boot ---
+
+async function boot() {
+  syncCanvasSize();
+  window.addEventListener("resize", () => {
+    syncCanvasSize();
+    positionMenus();
+    pushHitboxes(true);
+  });
+
+  assets = await loadAssets();
+  const saved = (await invoke("load_profile")) || {
+    pet_type: "dog",
+    name: "Buddy",
+    affection: 12,
+  };
+
+  const audio = createAudio(() => sim?.state.quietMode);
+  sim = createPetSimulation({
+    profile: saved,
+    width: viewW,
+    height: viewH,
+    audio,
+    onProfileChange: (p) => invoke("save_profile", { profile: p }).catch(() => {}),
+  });
+  window.__COZY_DEBUG__ = () =>
+    sim.brain.explain(sim.state.contextMode, sim.state.quietMode, true);
+
+  listen("pet-adopted", (profile) => {
+    sim.setProfile(profile);
+    sim.greetOnLaunch(true);
+    pushHitboxes(true);
+  });
+  listen("os-snapshot", (snap) => {
+    if (snap?.mode) sim.applyOsContext(snap.mode, snap.app_name || "");
+  });
+  listen("cursor-pos", (pos) => {
+    if (pos && sim.state.heldToy) sim.updateCursor(pos.x, pos.y);
+  });
+
+  sim.greetOnLaunch(false);
+  positionMenus();
+  updateHud();
+  pushHitboxes(true);
+  requestAnimationFrame(loop);
+}
+
+boot();

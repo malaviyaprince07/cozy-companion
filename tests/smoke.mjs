@@ -1,0 +1,169 @@
+/** Headless smoke test for Cozy Companion simulation logic and edge cases. */
+
+import assert from "node:assert/strict";
+import { CONFIG, computeLayout } from "../dist/js/config.js";
+import { createPetSimulation } from "../dist/js/pet.js";
+
+function stepSeconds(sim, seconds) {
+  const dt = 1000 / CONFIG.tickHz;
+  const ticks = Math.round((seconds * 1000) / dt);
+  for (let i = 0; i < ticks; i++) sim.tick(dt);
+}
+
+let fakeNow = 1_000_000;
+let savedProfiles = [];
+let sounds = [];
+
+const audio = {
+  doorCreak: () => sounds.push("doorCreak"),
+  happyChirp: () => sounds.push("happyChirp"),
+  squeak: () => sounds.push("squeak"),
+  pop: () => sounds.push("pop"),
+  knock: () => sounds.push("knock"),
+};
+
+const sim = createPetSimulation({
+  profile: { pet_type: "dog", name: "Buddy", affection: 98 },
+  width: 1280,
+  height: 800,
+  now: () => fakeNow,
+  rng: () => 0.1, // deterministic low roll for testing knock branch
+  audio,
+  onProfileChange: (p) => savedProfiles.push(p),
+});
+
+// 1. Layout never overlaps Dock
+const layout = computeLayout(1280, 800);
+assert.equal(layout.floorY, 800 - CONFIG.dockOffsetPx);
+assert.ok(layout.house.x + layout.house.w < layout.couch.x, "House and couch must leave free space");
+
+// 2. Greeting on launch
+sim.greetOnLaunch(true);
+assert.equal(sim.state.bubble, "Hi! I'm Buddy!");
+assert.equal(sim.state.state, "happy");
+stepSeconds(sim, 3);
+assert.equal(sim.state.state, "idle", "Happy returns to idle automatically");
+
+// 3. Water bowl interaction
+sim.clickWaterBowl();
+stepSeconds(sim, 2.2);
+assert.equal(sim.state.state, "drink");
+stepSeconds(sim, 3.2);
+assert.equal(sim.state.state, "happy");
+assert.equal(sim.state.bubble, "Fresh water!");
+
+// 4. Rapid repeated Drop Pedigree clicks never exceed kibble cap
+sim.dropPedigree();
+sim.dropPedigree();
+sim.dropPedigree();
+sim.dropPedigree();
+assert.ok(
+  sim.state.kibble.length + sim.state.pendingKibbleDrops <= CONFIG.limits.maxKibble,
+  "Kibble queue must be capped"
+);
+stepSeconds(sim, 7.5);
+assert.ok(sim.state.spilledKibble > 0, "Spilled crumbs appear after eating");
+assert.equal(sim.state.bubble, "Yum! Thank you!");
+
+// 5. Petting affection gain, cap at 100, and 15s cooldown
+stepSeconds(sim, 3);
+sim.clickPet();
+assert.equal(sim.state.profile.affection, 100, "Affection increases by 2 and caps at 100");
+assert.equal(savedProfiles.length, 1);
+fakeNow += 5_000;
+sim.clickPet();
+assert.equal(savedProfiles.length, 1, "Cooldown prevents saving again inside 15s");
+
+// 6. Toy fetch & carry lifecycle
+sim.pickToy("bone");
+assert.equal(sim.state.heldToy, "bone");
+assert.equal(sim.state.state, "chase");
+sim.updateCursor(900, 500);
+stepSeconds(sim, 1);
+assert.equal(sim.throwHeldToy(920, 480), true);
+assert.equal(sim.state.heldToy, null);
+assert.equal(sim.state.state, "fetch");
+stepSeconds(sim, 2.0);
+assert.equal(sim.state.state, "carry", "Pet picks up and carries toy");
+assert.ok(sounds.includes("squeak"), "Squeak plays on toy pickup");
+stepSeconds(sim, 2.5);
+assert.equal(sim.state.bubble, "Good catch!");
+
+// 7. Sleep & wake (lamp turns on while sleeping, off when awake)
+sim.clickHouseRight();
+stepSeconds(sim, 8);
+assert.equal(sim.state.state, "sleep");
+assert.equal(sim.state.lampOn, true);
+assert.ok(sim.getHitboxes().every((b) => b.id !== "pet"), "Pet hitbox hidden while inside house");
+sim.clickHouseLeft();
+assert.equal(sim.state.bubble, "Good morning!");
+assert.equal(sim.state.lampOn, false);
+
+// 8. Context awareness: meeting does not override user sleep
+stepSeconds(sim, 3);
+sim.goToSleep(true);
+stepSeconds(sim, 4);
+sim.applyOsContext("idle", "Finder");
+assert.equal(sim.state.state, "sleep", "User sleep is never interrupted by context");
+sim.wakeUp();
+stepSeconds(sim, 3);
+
+// 9. Context awareness: coding knock + cooldown + quiet mode
+fakeNow += 200_000;
+sim.applyOsContext("coding", "Visual Studio Code");
+assert.equal(sim.state.state, "knock");
+assert.equal(sim.state.bubble, "Knock knock! Water break?");
+stepSeconds(sim, 3);
+fakeNow += 10_000;
+sim.applyOsContext("coding", "Visual Studio Code");
+assert.notEqual(sim.state.state, "knock", "Knock must obey 2-minute cooldown");
+
+sim.toggleQuietMode();
+assert.equal(sim.state.quietMode, true);
+assert.equal(sim.state.bubble, "Quiet mode on");
+fakeNow += 300_000;
+sim.state.state = "idle";
+sim.applyOsContext("coding", "Cursor");
+assert.notEqual(sim.state.state, "knock", "Knock must stay disabled in quiet mode");
+
+// 10. Context awareness: video -> couch popcorn -> leave couch
+sim.applyOsContext("video", "IINA");
+stepSeconds(sim, 8);
+assert.equal(sim.state.state, "couch");
+assert.equal(sim.state.lampOn, true);
+sim.applyOsContext("idle", "Finder");
+assert.equal(sim.state.state, "idle");
+assert.equal(sim.state.lampOn, false);
+
+// 11. Context awareness: meeting sleeps and auto-wakes when meeting ends
+sim.applyOsContext("meeting", "Zoom");
+stepSeconds(sim, 8);
+assert.equal(sim.state.state, "sleep");
+sim.applyOsContext("idle", "Finder");
+assert.equal(sim.state.state, "happy");
+assert.equal(sim.state.bubble, "Good morning!");
+
+// 12. Utility AI brain: species temperaments differ (dog social/playful vs cat curious/cozy)
+const dogBrain = createPetSimulation({ profile: { pet_type: "dog", name: "Buddy" }, rng: () => 0.4 }).brain;
+const catBrain = createPetSimulation({ profile: { pet_type: "cat", name: "Mochi" }, rng: () => 0.4 }).brain;
+assert.ok(dogBrain.getTemperament().socialWeight > catBrain.getTemperament().socialWeight);
+assert.ok(catBrain.getTemperament().curiosityWeight > dogBrain.getTemperament().curiosityWeight);
+
+// 13. Anti-loop recency decay produces varied spontaneous decisions
+const picked = new Set();
+for (let i = 0; i < 8; i++) {
+  picked.add(sim.brain.decide({ contextMode: "idle", quietMode: false, canKnock: false }).action);
+  sim.brain.updateDrives(4, "idle");
+}
+assert.ok(picked.size >= 3, "Anti-loop brain should choose varied actions instead of looping");
+const info = sim.brain.explain("coding", false, true);
+assert.ok(Array.isArray(info.topCandidates) && info.topCandidates.length > 0);
+
+// 14. Squash-and-stretch spring settles smoothly back to (1, 1)
+sim.state.scaleX = 0.85;
+sim.state.scaleY = 1.15;
+stepSeconds(sim, 1.2);
+assert.ok(Math.abs(sim.state.scaleX - 1) < 0.02, "scaleX settles smoothly back to 1");
+assert.ok(Math.abs(sim.state.scaleY - 1) < 0.02, "scaleY settles smoothly back to 1");
+
+console.log("All 14 Cozy Companion smoke checks passed.");
