@@ -4,6 +4,7 @@ import { CONFIG } from "./config.js";
 import { loadAssets } from "./assets.js";
 import { createAudio } from "./audio.js";
 import { createPetSimulation } from "./pet.js";
+import { drawArticulatedPet } from "./rig.js";
 
 const tauriCore = window.__TAURI__?.core || null;
 const tauriEvent = window.__TAURI__?.event || null;
@@ -573,20 +574,10 @@ function render(nowMs = performance.now()) {
   const lampImg = s.lampOn ? assets.lampOn : assets.lampOff;
   if (lampImg) ctx.drawImage(lampImg, lamp.x, lamp.y);
 
-  // Pet Sprite (fades smoothly into/out of the glowing house doorway!)
-  if (s.petAlpha > 0.02 && assets.pets) {
-    const cell = CONFIG.sprite.cell;
-    const row = CONFIG.sprite.rows[s.profile.pet_type] ?? 0;
-    const col = selectPetFrameCol(s);
-    const breathWave = Math.sin(s.breathPhase) + 0.35 * Math.sin(s.breathPhase * 2);
-    const breathScaleY = 1 + breathWave * 0.014;
-    const breathScaleX = 1 - breathWave * 0.008;
-    const isWalking =
-      s.state === "walk" || s.state === "chase" || s.state === "fetch" || s.state === "carry";
-    const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * -6 : 0;
-    const vibeBob = s.vibeAmp > 0.01 ? Math.abs(Math.sin(s.vibePhase)) * -8 * s.vibeAmp : 0;
+  // Live 30 fps multi-joint skeletal rig (fades smoothly into/out of the glowing house doorway!)
+  if (s.petAlpha > 0.02) {
     const drawYBase = s.y + s.seatOffsetY;
-    const drawSize = s.visualSize;
+    const rigScale = s.visualSize / 138;
     // Smooth horizontal pivot without collapsing to 0 width mid-turn
     const safeFacing =
       Math.abs(s.visualFacing) < 0.14 ? Math.sign(s.visualFacing || s.facing) * 0.14 : s.visualFacing;
@@ -604,30 +595,20 @@ function render(nowMs = performance.now()) {
 
     ctx.save();
     ctx.globalAlpha = s.petAlpha;
-    ctx.translate(Math.round(s.x), Math.round(drawYBase + walkBob + vibeBob));
-    ctx.rotate(s.tilt);
-    ctx.scale(safeFacing * -1 * s.scaleX * breathScaleX, s.scaleY * breathScaleY);
-    ctx.drawImage(
-      assets.pets,
-      col * cell,
-      row * cell,
-      cell,
-      cell,
-      -drawSize / 2,
-      -drawSize,
-      drawSize,
-      drawSize
-    );
+    ctx.translate(Math.round(s.x), Math.round(drawYBase));
+    ctx.rotate(s.tilt * 0.55);
+    ctx.scale(safeFacing * s.scaleX * rigScale, s.scaleY * rigScale);
+    drawArticulatedPet(ctx, s, nowMs);
     ctx.restore();
 
     if (s.state === "carry" && s.carryingToy) {
-      drawToySprite(s.carryingToy, s.x + s.facing * 24, drawYBase - 54 + walkBob, 36);
+      drawToySprite(s.carryingToy, s.x + s.facing * 52, drawYBase - 58, 36);
     }
     if (s.state === "copy") {
-      drawMiniLaptop(s.x + s.facing * 42, drawYBase - 18);
+      drawMiniLaptop(s.x + s.facing * 54, drawYBase - 16);
     }
     if (s.state === "knock") {
-      drawKnockRipples(s.x + s.facing * 44, drawYBase - 54, nowMs);
+      drawKnockRipples(s.x + s.facing * 56, drawYBase - 54, nowMs);
     }
 
     // Clean pill name tag fades smoothly when entering couch or house
@@ -639,7 +620,7 @@ function render(nowMs = performance.now()) {
     }
 
     if (s.bubble) {
-      drawSpeechBubble(s.x, drawYBase - drawSize + 2, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
+      drawSpeechBubble(s.x, drawYBase - 122 * rigScale, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
     }
   } else if (s.bubble) {
     drawSpeechBubble(house.x + house.w * 0.5, house.y - 6, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
