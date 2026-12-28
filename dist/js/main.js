@@ -464,11 +464,13 @@ function drawKnockRipples(cx, cy, tMs) {
 
 function selectPetFrameCol(s) {
   const { cols } = CONFIG.sprite;
+  const walkFrames = [cols.walk0, cols.walk1, cols.walk2, cols.walk3];
+  const walkIdx = Math.floor(Math.abs(s.walkPhase) * 0.9) % 4;
   switch (s.state) {
     case "walk":
     case "chase":
     case "fetch":
-      return cols.walk;
+      return walkFrames[walkIdx];
     case "eat":
     case "drink":
       return cols.eat;
@@ -480,9 +482,9 @@ function selectPetFrameCol(s) {
       return cols.sleep;
     case "copy":
     case "knock":
-      return Math.floor(performance.now() / 220) % 2 === 0 ? cols.walk : cols.idle;
+      return Math.floor(performance.now() / 220) % 2 === 0 ? cols.walk1 : cols.idle;
     case "carry":
-      return cols.happy;
+      return walkFrames[walkIdx];
     default:
       return cols.idle;
   }

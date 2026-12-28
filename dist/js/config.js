@@ -6,17 +6,20 @@ export const CONFIG = {
   awakeFps: 60,
   sleepFps: 10,
 
-  // Sprite sheet layout (dist/assets/pets.png: 960x320, 6 cols x 2 rows)
+  // Sprite sheet layout (dist/assets/pets.png: 1440x320, 9 cols x 2 rows)
   sprite: {
     cell: 160,
     rows: { dog: 0, cat: 1 },
     cols: {
       idle: 0,
-      walk: 1,
-      happy: 2,
-      eat: 3,
-      sleep: 4,
-      watch: 5,
+      walk0: 1,
+      walk1: 2,
+      walk2: 3,
+      walk3: 4,
+      happy: 5,
+      eat: 6,
+      sleep: 7,
+      watch: 8,
     },
   },
 
