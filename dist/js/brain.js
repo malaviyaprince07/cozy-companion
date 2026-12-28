@@ -274,6 +274,22 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
     return typeof val === "number" ? val * 0.72 : 0;
   }
 
+  /** Live on-device Q-learning update so the pet adapts to your real habits over time. */
+  function learn(reward, contextMode = "idle", action = memory.lastAction, alpha = 0.22) {
+    if (!action) return 0;
+    const key = `${contextMode}:${memory.mood}`;
+    if (!qTable[key]) qTable[key] = {};
+    const oldQ = typeof qTable[key][action] === "number" ? qTable[key][action] : 0;
+    const r = Math.max(-1, Math.min(1, Number(reward) || 0));
+    const nextQ = Number((oldQ + alpha * (r - oldQ)).toFixed(4));
+    qTable[key][action] = nextQ;
+    return nextQ;
+  }
+
+  function getMemory() {
+    return { q_table: qTable };
+  }
+
   /** Choose the next organic behavior (never a rigid loop!). */
   function decide({ contextMode = "idle", quietMode = false, canKnock = false } = {}) {
     const scored = scoreCandidates(contextMode, quietMode, canKnock).map((item) => {
@@ -287,7 +303,7 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
       picked.action === "zoomies"
         ? 45_000
         : picked.action === "code_knock"
-        ? 120_000
+        ? 1_200_000
         : picked.action === "visit_couch"
         ? 30_000
         : 11_000;
@@ -330,6 +346,8 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
     drives,
     memory,
     loadMemory,
+    getMemory,
+    learn,
     getTemperament,
     setSpecies,
     updateDrives,

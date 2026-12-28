@@ -15,6 +15,8 @@ pub struct PetProfile {
     pub pet_type: String,
     pub name: String,
     pub affection: u32,
+    #[serde(default)]
+    pub quiet_mode: bool,
 }
 
 impl Default for PetProfile {
@@ -23,6 +25,7 @@ impl Default for PetProfile {
             pet_type: "dog".to_string(),
             name: "Buddy".to_string(),
             affection: 0,
+            quiet_mode: false,
         }
     }
 }

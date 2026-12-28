@@ -108,15 +108,15 @@ assert.equal(sim.state.state, "sleep", "User sleep is never interrupted by conte
 sim.wakeUp();
 stepSeconds(sim, 3);
 
-// 9. Context awareness: coding knock + cooldown + quiet mode
-fakeNow += 200_000;
+// 9. Context awareness: coding knock + 20-min cooldown + quiet mode
+fakeNow += 1_300_000;
 sim.applyOsContext("coding", "Visual Studio Code");
 assert.equal(sim.state.state, "knock");
 assert.equal(sim.state.bubble, "Knock knock! Water break?");
 stepSeconds(sim, 3);
 fakeNow += 10_000;
 sim.applyOsContext("coding", "Visual Studio Code");
-assert.notEqual(sim.state.state, "knock", "Knock must obey 2-minute cooldown");
+assert.notEqual(sim.state.state, "knock", "Knock must obey 20-minute cooldown");
 
 sim.toggleQuietMode();
 assert.equal(sim.state.quietMode, true);
@@ -190,4 +190,20 @@ assert.ok(sim.state.boopRings.length > 0, "Boop spawns expanding pink ring");
 stepSeconds(sim, 1.5);
 assert.equal(sim.state.state, "idle", "Boop returns smoothly to idle");
 
-console.log("All 16 Cozy Companion smoke checks passed.");
+// 17. Smarter pet: quiet_mode persists, live brain.learn(), and coding+music stays at mini laptop
+const smartSim = createPetSimulation({
+  profile: { pet_type: "cat", name: "Mochi", affection: 10, quiet_mode: true },
+  now: () => fakeNow,
+  rng: () => 0.45,
+});
+assert.equal(smartSim.state.quietMode, true, "quiet_mode restores from saved profile");
+const learnedQ = smartSim.brain.learn(1.0, "coding", "code_copy");
+assert.ok(learnedQ > 0, "Live on-device Q-learning updates preference weight");
+smartSim.applyOsContext("coding", "VS Code");
+assert.equal(smartSim.state.state, "copy");
+fakeNow += 2_000;
+smartSim.applyOsContext("music", "Spotify");
+assert.equal(smartSim.state.state, "copy", "Smart blend keeps mini laptop while skipping a song");
+assert.equal(smartSim.state.codingWithMusic, true);
+
+console.log("All 17 Cozy Companion smoke checks passed.");

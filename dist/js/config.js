@@ -53,7 +53,7 @@ export const CONFIG = {
     maxAffection: 100,
     affectionGain: 2,
     affectionCooldownMs: 15_000,
-    knockCooldownMs: 120_000,
+    knockCooldownMs: 1_200_000, // 20 min: gentle reminder without breaking flow
     idleWalkMinMs: 12_000,
     idleWalkMaxMs: 26_000,
     carryDurationMs: 2_200,

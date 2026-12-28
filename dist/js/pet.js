@@ -34,7 +34,8 @@ export function createPetSimulation({
     const fallbackName = type === "cat" ? CONFIG.defaults.catName : CONFIG.defaults.dogName;
     const rawName = String(p?.name ?? fallbackName).trim().slice(0, CONFIG.defaults.maxNameLen);
     const affection = Math.max(0, Math.min(CONFIG.limits.maxAffection, Number(p?.affection) || 0));
-    return { pet_type: type, name: rawName || fallbackName, affection };
+    const quiet_mode = Boolean(p?.quiet_mode);
+    return { pet_type: type, name: rawName || fallbackName, affection, quiet_mode };
   }
 
   const state = {
@@ -65,7 +66,7 @@ export function createPetSimulation({
     moveSpeedOverride: null,
 
     // Core state machine
-    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch
+    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch|music|spin|flop
     stateTimerMs: 0,
     walkPhase: 0,
     breathPhase: 0,
@@ -77,15 +78,17 @@ export function createPetSimulation({
     lookTurnTimerMs: 0,
     isZooming: false,
 
-    // Sleep & lamp & quiet
+    // Sleep & lamp & quiet (quietMode now persists in profile.json!)
     sleepByUser: false,
     sleepByContext: false,
-    quietMode: false,
+    quietMode: Boolean(cleanProfile.quiet_mode),
     lampOn: false,
 
-    // Context awareness
-    contextMode: "idle", // idle|coding|video|meeting
+    // Context awareness (with smart coding + music blending!)
+    contextMode: "idle", // idle|coding|video|meeting|music
     contextApp: "",
+    lastCodingMs: -Infinity,
+    codingWithMusic: false,
     lastKnockMs: -Infinity,
 
     // Affection cooldown
@@ -563,6 +566,11 @@ export function createPetSimulation({
   function toggleQuietMode() {
     state.openMenu = null;
     state.quietMode = !state.quietMode;
+    state.profile.quiet_mode = state.quietMode;
+    if (state.quietMode && state.state === "knock") {
+      brain.learn(-0.55, state.contextMode, "code_knock");
+    }
+    if (onProfileChange) onProfileChange({ ...state.profile });
     say(state.quietMode ? "Quiet mode on" : "Sounds on", 2400);
   }
 
@@ -733,7 +741,19 @@ export function createPetSimulation({
       return;
     }
 
+    if (state.contextMode === "coding") {
+      state.lastCodingMs = now();
+      state.codingWithMusic = false;
+    }
+
     if (state.contextMode === "music") {
+      // Smart coding+music blend: if you briefly clicked Spotify while coding,
+      // stay at the mini laptop and just vibe softly with music notes!
+      const recentlyCoding = now() - state.lastCodingMs < 20_000;
+      if (recentlyCoding && (state.state === "copy" || state.state === "watch")) {
+        state.codingWithMusic = true;
+        return;
+      }
       if (state.state !== "music") {
         setState("music", 0);
         state.noteSpawnTimerMs = 250;
@@ -742,6 +762,7 @@ export function createPetSimulation({
       return;
     }
     if (prevMode === "music" && state.state === "music") {
+      state.codingWithMusic = false;
       setState("idle", 0);
       return;
     }
@@ -1083,7 +1104,26 @@ export function createPetSimulation({
     } else if (state.state === "happy" || state.state === "copy" || state.state === "watch") {
       state.stateTimerMs -= dtMs;
       if (state.state === "happy") targetTilt = Math.sin(state.breathPhase * 2.2) * 0.025;
-      if (state.stateTimerMs <= 0) setState("idle", 0);
+      if (state.codingWithMusic && (state.state === "copy" || state.state === "watch")) {
+        state.noteSpawnTimerMs -= dtMs;
+        if (state.noteSpawnTimerMs <= 0) {
+          state.noteSpawnTimerMs = 900 + rng() * 350;
+          if (state.notes.length >= 10) state.notes.shift();
+          state.notes.push({
+            x: state.x + (rng() - 0.5) * 44,
+            y: state.y - 118,
+            vy: -32 - rng() * 14,
+            phase: rng() * Math.PI * 2,
+            glyph: rng() > 0.45 ? "♪" : "♫",
+            life: 0,
+            maxLife: 1550,
+          });
+        }
+      }
+      if (state.stateTimerMs <= 0) {
+        state.codingWithMusic = false;
+        setState("idle", 0);
+      }
     } else if (state.state === "knock") {
       state.stateTimerMs -= dtMs;
       state.lastKnockBeat += dtMs;
