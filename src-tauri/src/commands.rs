@@ -66,8 +66,19 @@ pub fn adopt_pet(
 }
 
 #[tauri::command]
+pub fn load_brain_memory(app: AppHandle) -> Option<serde_json::Value> {
+    profile::load_brain_memory(&app)
+}
+
+#[tauri::command]
+pub fn save_brain_memory(app: AppHandle, memory: serde_json::Value) -> Result<(), String> {
+    profile::save_brain_memory(&app, &memory)
+}
+
+#[tauri::command]
 pub fn reset_onboarding(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     profile::delete(&app);
+    profile::delete_brain_memory(&app);
     if let Ok(mut guard) = state.0.lock() {
         guard.profile = None;
         guard.hitboxes.clear();

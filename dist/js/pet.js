@@ -8,7 +8,7 @@ import { CONFIG, computeLayout } from "./config.js";
 import { createPetBrain } from "./brain.js";
 import { COAT_OPTIONS, COAT_PALETTES } from "./rig.js";
 
-const PROTECTED_FROM_CONTEXT = new Set(["eat", "drink", "chase", "fetch", "carry"]);
+const PROTECTED_FROM_CONTEXT = new Set(["eat", "drink", "chase", "fetch", "carry", "climb", "perch", "drop"]);
 
 export function createPetSimulation({
   profile = { pet_type: "dog", name: "Buddy", affection: 0 },
@@ -18,10 +18,11 @@ export function createPetSimulation({
   rng = Math.random,
   audio = null,
   onProfileChange = null,
+  onMemoryChange = null,
 } = {}) {
   const cleanProfile = sanitizeProfile(profile);
   const layout = computeLayout(width, height);
-  const brain = createPetBrain({ species: cleanProfile.pet_type, rng });
+  const brain = createPetBrain({ species: cleanProfile.pet_type, rng, onMemoryChange });
   const sfx = audio || {
     doorCreak() {},
     happyChirp() {},
@@ -69,7 +70,7 @@ export function createPetSimulation({
     moveSpeedOverride: null,
 
     // Core state machine
-    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch|music|spin|flop
+    state: "idle", // idle|walk|chase|fetch|carry|eat|drink|couch|sleep|happy|knock|copy|watch|music|spin|flop|climb|perch|drop
     stateTimerMs: 0,
     walkPhase: 0,
     breathPhase: 0,
@@ -80,6 +81,11 @@ export function createPetSimulation({
     lastDecision: null,
     lookTurnTimerMs: 0,
     isZooming: false,
+
+    // Window climbing state (macOS front window bounds or preview target)
+    activeWindow: null,     // { x, y, w, h } | null
+    climbArc: null,         // { startX, startY, endX, endY, progress, durationMs, peakLift }
+    perch: null,            // { minX, maxX, y, patrolDir, phase, moodHopTimerMs, zzzTimerMs }
 
     // Sleep & lamp & quiet (quietMode now persists in profile.json!)
     sleepByUser: false,
@@ -257,6 +263,11 @@ export function createPetSimulation({
   }
 
   function walkTo(tx, onArrive = null, speedOverride = null) {
+    if (state.state === "climb" || state.state === "perch" || state.state === "drop") {
+      state.climbArc = null;
+      state.perch = null;
+      state.y = state.layout.floorY + CONFIG.physics.petGroundYOffset;
+    }
     const minX = 64;
     const maxX = state.layout.width - 64;
     state.targetX = Math.max(minX, Math.min(maxX, tx));
@@ -279,6 +290,7 @@ export function createPetSimulation({
       contextMode: state.contextMode,
       quietMode: state.quietMode,
       canKnock,
+      hasWindow: Boolean(state.activeWindow),
     });
     state.lastDecision = decision;
     state.mood = decision.mood;
@@ -347,6 +359,10 @@ export function createPetSimulation({
           setState("couch", 0);
           updateLamp();
         });
+        break;
+      }
+      case "climb_window": {
+        if (state.activeWindow) climbWindow(state.activeWindow);
         break;
       }
       case "code_knock": {
@@ -529,6 +545,11 @@ export function createPetSimulation({
     if (state.state === "sleep") return;
     const t = now();
     brain.notifyInteraction("pet");
+    if (state.state === "perch") {
+      brain.learn(0.65, state.contextMode, "climb_window");
+    } else if (state.state === "copy" || state.state === "watch") {
+      brain.learn(0.35, state.contextMode, state.state === "copy" ? "code_copy" : "code_watch");
+    }
     sfx.happyChirp(state.profile.pet_type);
     spawnHeart(-10, -116);
     spawnHeart(14, -108);
@@ -706,6 +727,111 @@ export function createPetSimulation({
     say(pickLine("boop"), 2100);
   }
 
+  function sanitizeWindowBounds(bounds) {
+    if (!bounds || typeof bounds !== "object") return null;
+    const x = Number(bounds.x);
+    const y = Number(bounds.y);
+    const w = Number(bounds.w);
+    const h = Number(bounds.h);
+    if (![x, y, w, h].every(Number.isFinite)) return null;
+    if (w < 180 || h < 80) return null;
+    const minY = 90;
+    const maxY = state.layout.floorY - 72;
+    if (y > maxY) return null;
+    const cx = Math.max(20, Math.min(state.layout.width - 180, x));
+    const cy = Math.max(minY, Math.min(maxY, y));
+    const cw = Math.max(160, Math.min(state.layout.width - cx - 20, w));
+    return { x: cx, y: cy, w: cw, h };
+  }
+
+  function setActiveWindow(bounds) {
+    const clean = sanitizeWindowBounds(bounds);
+    state.activeWindow = clean;
+    if (state.state === "perch") {
+      if (!clean) {
+        dropFromWindow();
+      } else if (state.perch) {
+        state.perch.minX = clean.x + 56;
+        state.perch.maxX = Math.max(state.perch.minX, clean.x + clean.w - 56);
+        state.perch.y = clean.y;
+      }
+    }
+  }
+
+  function perchMoodLine(mood, type) {
+    if (mood === "playful") return type === "cat" ? "High-ground zoomies!" : "Ooh, best seat in town!";
+    if (mood === "curious") return "Watching your tabs!";
+    if (mood === "sleepy" || mood === "cozy") return "Cozy window perch...";
+    return "Nice view up here!";
+  }
+
+  function climbWindow(customBounds = null) {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    if (state.state === "perch") {
+      dropFromWindow();
+      return false;
+    }
+    const targetWin = sanitizeWindowBounds(customBounds) || state.activeWindow;
+    if (!targetWin) {
+      say("No window edge to climb!", 2000);
+      return false;
+    }
+    state.activeWindow = targetWin;
+    const landMinX = targetWin.x + 56;
+    const landMaxX = Math.max(landMinX, targetWin.x + targetWin.w - 56);
+    const landX = Math.max(landMinX, Math.min(landMaxX, state.x < landMinX ? landMinX + 24 : state.x > landMaxX ? landMaxX - 24 : state.x));
+    const landY = targetWin.y;
+    const dist = Math.hypot(landX - state.x, landY - state.y);
+    state.facing = landX >= state.x ? 1 : -1;
+    state.climbArc = {
+      startX: state.x,
+      startY: state.y,
+      endX: landX,
+      endY: landY,
+      progress: 0,
+      durationMs: Math.max(540, Math.min(920, 420 + dist * 0.62)),
+      peakLift: Math.max(56, Math.min(130, Math.abs(state.y - landY) * 0.28 + 48)),
+    };
+    state.perch = {
+      minX: landMinX,
+      maxX: landMaxX,
+      y: landY,
+      patrolDir: rng() > 0.5 ? 1 : -1,
+      phase: 0,
+      moodHopTimerMs: 2600 + rng() * 1800,
+      zzzTimerMs: 2400,
+    };
+    state.vx = 0;
+    state.vy = 0;
+    // Playful anticipation crouch before launch!
+    triggerSquash(1.16, 0.84);
+    spawnDust(0, 3);
+    sfx.pop();
+    setState("climb", 0);
+    return true;
+  }
+
+  function dropFromWindow() {
+    if (state.state !== "perch" && state.state !== "climb") return false;
+    const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
+    const landX = Math.max(84, Math.min(state.layout.width - 84, state.x));
+    state.climbArc = {
+      startX: state.x,
+      startY: state.y,
+      endX: landX,
+      endY: groundY,
+      progress: 0,
+      durationMs: Math.max(460, Math.min(720, 360 + Math.abs(groundY - state.y) * 0.48)),
+      peakLift: 36,
+    };
+    state.perch = null;
+    triggerSquash(0.88, 1.14);
+    sfx.pop();
+    setState("drop", 0);
+    return true;
+  }
+
   function closeMenus() {
     state.openMenu = null;
   }
@@ -718,7 +844,9 @@ export function createPetSimulation({
   function resize(width, height) {
     state.layout = computeLayout(width, height);
     const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
-    state.y = Math.min(state.y, groundY);
+    if (state.state !== "perch" && state.state !== "climb" && state.state !== "drop") {
+      state.y = Math.min(state.y, groundY);
+    }
     state.x = Math.max(64, Math.min(state.layout.width - 64, state.x));
     if (state.state === "couch") {
       state.x = state.layout.couch.x + state.layout.couch.w * 0.48;
@@ -726,15 +854,25 @@ export function createPetSimulation({
     if (state.state === "sleep") {
       state.x = state.layout.house.x + state.layout.house.w * 0.52;
     }
+    if (state.activeWindow) {
+      setActiveWindow(state.activeWindow);
+    }
   }
 
   // --- Context Awareness ---
 
-  function applyOsContext(mode, appName = "") {
+  function applyOsContext(mode, appName = "", windowBounds = undefined) {
     const prevMode = state.contextMode;
     state.contextMode = mode || "idle";
     state.contextApp = appName;
+    if (windowBounds !== undefined) {
+      setActiveWindow(windowBounds);
+    }
 
+    if (state.contextMode === "meeting" && (state.state === "perch" || state.state === "climb")) {
+      dropFromWindow();
+      return;
+    }
     if (PROTECTED_FROM_CONTEXT.has(state.state)) return;
     if (state.sleepByUser) return;
 
@@ -850,8 +988,10 @@ export function createPetSimulation({
       }
     }
 
-    // Vertical hop gravity + soft landing squash
-    if (state.y < groundY || state.vy < 0) {
+    // Vertical hop gravity + soft landing squash (skip while following window climb/perch/drop arc)
+    const onWindowArc =
+      state.state === "climb" || state.state === "perch" || state.state === "drop";
+    if (!onWindowArc && (state.y < groundY || state.vy < 0)) {
       state.vy += CONFIG.physics.gravity * dt;
       state.y += state.vy * dt;
       if (state.y >= groundY) {
@@ -862,7 +1002,9 @@ export function createPetSimulation({
       }
     }
     const heightAboveFloor = Math.max(0, groundY - state.y);
-    state.shadowScale = Math.max(0.55, 1 - heightAboveFloor / 220);
+    state.shadowScale = onWindowArc
+      ? Math.max(0.28, 0.72 - heightAboveFloor / 500)
+      : Math.max(0.55, 1 - heightAboveFloor / 220);
 
     // Falling kibble pieces
     if (state.pendingKibbleDrops > 0) {
@@ -1168,6 +1310,94 @@ export function createPetSimulation({
         state.zzzSpawnTimerMs = 1150;
         spawnZzz();
       }
+    } else if (state.state === "climb" && state.climbArc) {
+      const arc = state.climbArc;
+      arc.progress = Math.min(1, arc.progress + dtMs / arc.durationMs);
+      // Anticipation crouch (0..0.14) -> smooth ease-out parabolic leap (0.14..1.0)
+      if (arc.progress < 0.14) {
+        const c = arc.progress / 0.14;
+        state.y = arc.startY + Math.sin(c * Math.PI) * 5;
+        targetTilt = 0.08 * c * state.facing;
+      } else {
+        const t = (arc.progress - 0.14) / 0.86;
+        const ease = 1 - Math.pow(1 - t, 3);
+        state.x = arc.startX + (arc.endX - arc.startX) * ease;
+        const baseLine = arc.startY + (arc.endY - arc.startY) * ease;
+        state.y = baseLine - Math.sin(t * Math.PI) * arc.peakLift;
+        state.walkPhase += dt * 11;
+        targetTilt = (t < 0.5 ? -0.14 : 0.06) * Math.sin(t * Math.PI);
+        if (Math.abs(t - 0.22) < 0.05) triggerSquash(0.86, 1.16);
+      }
+      if (arc.progress >= 1) {
+        state.x = arc.endX;
+        state.y = arc.endY;
+        state.climbArc = null;
+        triggerSquash(1.18, 0.82);
+        spawnSparkle(0, -88);
+        setState("perch", 0);
+        say(perchMoodLine(state.mood, state.profile.pet_type), 2600);
+      }
+    } else if (state.state === "perch" && state.perch) {
+      const p = state.perch;
+      p.phase += dt * (state.mood === "playful" ? 4.4 : state.mood === "sleepy" ? 1.5 : 2.6);
+      // Smoothly follow updated window edge Y if window moved
+      state.y += (p.y - state.y) * Math.min(1, dt * 10);
+      const span = p.maxX - p.minX;
+      if (span > 40 && state.mood !== "sleepy" && state.mood !== "cozy") {
+        const patrolSpeed = state.mood === "playful" ? 42 : state.mood === "curious" ? 28 : 16;
+        state.x += p.patrolDir * patrolSpeed * dt;
+        state.facing = p.patrolDir;
+        state.walkPhase += dt * (patrolSpeed * 0.14);
+        if (state.x >= p.maxX) {
+          state.x = p.maxX;
+          p.patrolDir = -1;
+        } else if (state.x <= p.minX) {
+          state.x = p.minX;
+          p.patrolDir = 1;
+        }
+        targetTilt = Math.sin(p.phase) * (state.mood === "playful" ? 0.06 : 0.03);
+      } else {
+        targetTilt = Math.sin(p.phase) * 0.02;
+      }
+      if (state.mood === "playful") {
+        p.moodHopTimerMs -= dtMs;
+        if (p.moodHopTimerMs <= 0) {
+          p.moodHopTimerMs = 3000 + rng() * 2000;
+          triggerSquash(0.9, 1.12);
+          spawnSparkle(0, -96);
+        }
+      } else if (state.mood === "sleepy" || state.mood === "cozy") {
+        p.zzzTimerMs -= dtMs;
+        if (p.zzzTimerMs <= 0) {
+          p.zzzTimerMs = 2600;
+          if (state.zzz.length < 4) {
+            state.zzz.push({
+              x: state.x + state.facing * 20,
+              y: state.y - 102,
+              vy: -22,
+              life: 0,
+              maxLife: 1900,
+            });
+          }
+        }
+      }
+    } else if (state.state === "drop" && state.climbArc) {
+      const arc = state.climbArc;
+      arc.progress = Math.min(1, arc.progress + dtMs / arc.durationMs);
+      const t = arc.progress;
+      const easeIn = t * t;
+      state.x = arc.startX + (arc.endX - arc.startX) * t;
+      const baseLine = arc.startY + (arc.endY - arc.startY) * easeIn;
+      state.y = baseLine - Math.sin(t * Math.PI) * arc.peakLift;
+      targetTilt = Math.sin(t * Math.PI) * 0.12;
+      if (arc.progress >= 1) {
+        state.x = arc.endX;
+        state.y = arc.endY;
+        state.climbArc = null;
+        triggerSquash(1.2, 0.8);
+        spawnDust(0, 4);
+        setState("happy", 900);
+      }
     } else if (state.state === "idle") {
       state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * dt);
       state.brainDecisionTimerMs -= dtMs;
@@ -1190,7 +1420,7 @@ export function createPetSimulation({
     state.petAlpha += (targetAlpha - state.petAlpha) * fMed;
     const targetSeatY = state.state === "couch" ? -38 : 0;
     state.seatOffsetY += (targetSeatY - state.seatOffsetY) * fMed;
-    const targetSize = state.state === "couch" ? 132 : 154;
+    const targetSize = state.state === "couch" ? 132 : state.state === "perch" ? 140 : 154;
     state.visualSize += (targetSize - state.visualSize) * fMed;
     const targetLamp = state.lampOn ? 1 : 0;
     state.lampGlowAlpha += (targetLamp - state.lampGlowAlpha) * fSoft;
@@ -1226,6 +1456,9 @@ export function createPetSimulation({
     tick,
     resize,
     setProfile,
+    setActiveWindow,
+    climbWindow,
+    dropFromWindow,
     greetOnLaunch,
     clickWaterBowl,
     clickFoodBowl,

@@ -60,7 +60,7 @@ function softmaxPick(scored, temperature, rng) {
   return top[0];
 }
 
-export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
+export function createPetBrain({ species = "dog", rng = Math.random, onMemoryChange = null } = {}) {
   let activeSpecies = species === "cat" ? "cat" : "dog";
 
   // Gentle internal drives (never harsh or guilt-tripping)
@@ -192,7 +192,7 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
   }
 
   /** Score every spontaneous idle behavior using smooth utility curves + species weights. */
-  function scoreCandidates(contextMode = "idle", quietMode = false, canKnock = false) {
+  function scoreCandidates(contextMode = "idle", quietMode = false, canKnock = false, hasWindow = false) {
     const t = getTemperament();
     const candidates = [
       {
@@ -252,20 +252,58 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
       });
     }
 
+    if (hasWindow && drives.energy > 0.3) {
+      const catPerchBonus = activeSpecies === "cat" ? 0.16 : 0.04;
+      candidates.push({
+        action: "climb_window",
+        score:
+          (0.28 + catPerchBonus + drives.curiosity * 0.42 + drives.playfulness * 0.14) *
+            t.curiosityWeight -
+          recencyPenalty("climb_window") * 1.15,
+      });
+    }
+
     candidates.sort((a, b) => b.score - a.score);
     return candidates;
   }
 
   // Learned Q-table synced from Python brain_py/train_eval.py (dist/assets/brain_memory.json)
+  // and merged with user-persisted memory across restarts!
   let qTable = {};
 
-  function loadMemory(data) {
+  function loadMemory(data, { merge = false } = {}) {
     if (!data || typeof data !== "object") return false;
+    let loaded = false;
     if (data.q_table && typeof data.q_table === "object") {
-      qTable = data.q_table;
-      return true;
+      if (merge) {
+        for (const [ctxKey, actions] of Object.entries(data.q_table)) {
+          if (!actions || typeof actions !== "object") continue;
+          if (!qTable[ctxKey]) qTable[ctxKey] = {};
+          for (const [act, val] of Object.entries(actions)) {
+            if (typeof val === "number" && Number.isFinite(val)) {
+              qTable[ctxKey][act] = Math.max(-1, Math.min(1, val));
+            }
+          }
+        }
+      } else {
+        qTable = JSON.parse(JSON.stringify(data.q_table));
+      }
+      loaded = true;
     }
-    return false;
+    if (data.drives && typeof data.drives === "object") {
+      for (const k of Object.keys(drives)) {
+        if (typeof data.drives[k] === "number" && Number.isFinite(data.drives[k])) {
+          drives[k] = clamp01(data.drives[k]);
+        }
+      }
+      memory.mood = computeMood();
+      loaded = true;
+    }
+    if (typeof data.totalDecisions === "number" && Number.isFinite(data.totalDecisions)) {
+      memory.totalDecisions = Math.max(memory.totalDecisions, Math.floor(data.totalDecisions));
+      loaded = true;
+    }
+    return loaded;
   }
 
   function getQBonus(contextMode, action) {
@@ -283,16 +321,26 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
     const r = Math.max(-1, Math.min(1, Number(reward) || 0));
     const nextQ = Number((oldQ + alpha * (r - oldQ)).toFixed(4));
     qTable[key][action] = nextQ;
+    if (onMemoryChange) onMemoryChange(getMemory());
     return nextQ;
   }
 
   function getMemory() {
-    return { q_table: qTable };
+    return {
+      version: 2,
+      q_table: JSON.parse(JSON.stringify(qTable)),
+      drives: Object.fromEntries(
+        Object.entries(drives).map(([k, v]) => [k, Number(v.toFixed(4))])
+      ),
+      mood: memory.mood,
+      totalDecisions: memory.totalDecisions,
+      savedAt: Date.now(),
+    };
   }
 
   /** Choose the next organic behavior (never a rigid loop!). */
-  function decide({ contextMode = "idle", quietMode = false, canKnock = false } = {}) {
-    const scored = scoreCandidates(contextMode, quietMode, canKnock).map((item) => {
+  function decide({ contextMode = "idle", quietMode = false, canKnock = false, hasWindow = false } = {}) {
+    const scored = scoreCandidates(contextMode, quietMode, canKnock, hasWindow).map((item) => {
       const qBonus = getQBonus(contextMode, item.action);
       return { ...item, score: item.score + qBonus };
     });
@@ -304,6 +352,8 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
         ? 45_000
         : picked.action === "code_knock"
         ? 1_200_000
+        : picked.action === "climb_window"
+        ? 38_000
         : picked.action === "visit_couch"
         ? 30_000
         : 11_000;

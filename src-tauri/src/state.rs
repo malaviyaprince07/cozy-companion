@@ -53,6 +53,7 @@ pub struct InnerState {
     pub track_cursor: bool,
     pub profile: Option<PetProfile>,
     pub apple_script_disabled: bool,
+    pub window_bounds_disabled: bool,
 }
 
 #[derive(Default)]

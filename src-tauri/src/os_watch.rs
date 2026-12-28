@@ -6,9 +6,18 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Debug, Clone, Serialize)]
+pub struct WindowBounds {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct OsSnapshot {
-    pub mode: String, // "idle" | "coding" | "video" | "meeting"
+    pub mode: String, // "idle" | "coding" | "video" | "meeting" | "music"
     pub app_name: String,
+    pub window_bounds: Option<WindowBounds>,
 }
 
 const CODING_APPS: &[&str] = &[
@@ -66,36 +75,41 @@ pub fn start_os_watch(app: AppHandle) {
 fn detect_context(app: &AppHandle) -> OsSnapshot {
     let app_name = front_app_name().unwrap_or_default();
     let lower_app = app_name.to_lowercase();
+    let window_bounds = if app_name.is_empty() || lower_app == "cozy companion" || lower_app == "finder" {
+        None
+    } else {
+        front_window_bounds(app)
+    };
 
     if MEETING_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "meeting".into(), app_name };
+        return OsSnapshot { mode: "meeting".into(), app_name, window_bounds };
     }
     if VIDEO_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "video".into(), app_name };
+        return OsSnapshot { mode: "video".into(), app_name, window_bounds };
     }
     if MUSIC_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "music".into(), app_name };
+        return OsSnapshot { mode: "music".into(), app_name, window_bounds };
     }
     if CODING_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "coding".into(), app_name };
+        return OsSnapshot { mode: "coding".into(), app_name, window_bounds };
     }
 
     if BROWSERS.iter().any(|b| lower_app.contains(b)) {
         if let Some(title) = read_browser_tab_title_once(app, &app_name) {
             let lt = title.to_lowercase();
             if MEETING_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "meeting".into(), app_name };
+                return OsSnapshot { mode: "meeting".into(), app_name, window_bounds };
             }
             if MUSIC_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "music".into(), app_name };
+                return OsSnapshot { mode: "music".into(), app_name, window_bounds };
             }
             if VIDEO_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "video".into(), app_name };
+                return OsSnapshot { mode: "video".into(), app_name, window_bounds };
             }
         }
     }
 
-    OsSnapshot { mode: "idle".into(), app_name }
+    OsSnapshot { mode: "idle".into(), app_name, window_bounds }
 }
 
 #[cfg(target_os = "macos")]
@@ -116,6 +130,62 @@ fn front_app_name() -> Option<String> {
 
 #[cfg(not(target_os = "macos"))]
 fn front_app_name() -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn front_window_bounds(app: &AppHandle) -> Option<WindowBounds> {
+    {
+        let state = app.state::<AppState>();
+        if let Ok(guard) = state.0.lock() {
+            if guard.window_bounds_disabled {
+                return None;
+            }
+        };
+    }
+
+    // Reads numeric {x, y, w, h} geometry of the front window only (no titles, text, or pixels).
+    let script = r#"tell application "System Events"
+        set fp to first application process whose frontmost is true
+        set fw to front window of fp
+        set {px, py} to position of fw
+        set {sw, sh} to size of fw
+        return (px as string) & "," & (py as string) & "," & (sw as string) & "," & (sh as string)
+    end tell"#;
+
+    let output = Command::new("osascript").args(["-e", script]).output().ok();
+    match output {
+        Some(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let parts: Vec<f64> = text
+                .trim()
+                .split(',')
+                .filter_map(|s| s.trim().parse::<f64>().ok())
+                .collect();
+            if parts.len() == 4 && parts[2] >= 220.0 && parts[3] >= 120.0 {
+                Some(WindowBounds {
+                    x: parts[0],
+                    y: parts[1],
+                    w: parts[2],
+                    h: parts[3],
+                })
+            } else {
+                None
+            }
+        }
+        _ => {
+            // Accessibility denied or unavailable: disable window bounds polling for this session.
+            let state = app.state::<AppState>();
+            if let Ok(mut guard) = state.0.lock() {
+                guard.window_bounds_disabled = true;
+            };
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn front_window_bounds(_app: &AppHandle) -> Option<WindowBounds> {
     None
 }
 
@@ -153,7 +223,7 @@ fn read_browser_tab_title_once(app: &AppHandle, browser: &str) -> Option<String>
             let state = app.state::<AppState>();
             if let Ok(mut guard) = state.0.lock() {
                 guard.apple_script_disabled = true;
-            }
+            };
             None
         }
     }

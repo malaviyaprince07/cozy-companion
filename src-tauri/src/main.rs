@@ -17,6 +17,8 @@ fn main() {
             commands::load_profile,
             commands::save_profile,
             commands::adopt_pet,
+            commands::load_brain_memory,
+            commands::save_brain_memory,
             commands::reset_onboarding,
             commands::quit_app,
         ])

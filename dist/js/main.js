@@ -38,6 +38,7 @@ const hudAffFill = document.getElementById("hud-affection-fill");
 const hudAffVal = document.getElementById("hud-affection-val");
 const hudBrain = document.getElementById("hud-brain");
 const btnSleep = document.getElementById("btn-sleep");
+const btnClimb = document.getElementById("btn-climb");
 const btnSpecies = document.getElementById("btn-species");
 const btnCoat = document.getElementById("btn-coat");
 const btnQuickQuiet = document.getElementById("btn-quick-quiet");
@@ -81,6 +82,9 @@ const STATE_THOUGHTS = {
   music: "Vibing softly to your music",
   spin: "Chasing its own tail!",
   flop: "Dramatically melted on the floor",
+  climb: "Leaping onto the window edge!",
+  perch: "Hanging paws off the window ledge",
+  drop: "Hopping smoothly back down",
 };
 
 function syncCanvasSize() {
@@ -128,12 +132,25 @@ function updateHud() {
   hudAffVal.textContent = String(s.profile.affection);
   hudBrain.textContent = STATE_THOUGHTS[s.state] || "Hanging out with you";
   btnSleep.textContent = s.state === "sleep" ? "Wake" : "Sleep";
+  if (btnClimb) {
+    btnClimb.textContent = s.state === "perch" || s.state === "climb" ? "Drop" : "Climb";
+  }
   btnSpecies.textContent = s.profile.pet_type === "dog" ? "Switch to Cat" : "Switch to Dog";
   if (btnCoat) {
     const label = COAT_PALETTES[s.profile.coat]?.label || "Golden Honey";
-    btnCoat.textContent = `Coat: ${label.split(" ")[0]}`;
+    const short = label.includes("Calico") ? "Calico" : label.split(" ")[0];
+    btnCoat.textContent = `Coat: ${short}`;
   }
   btnQuickQuiet.textContent = s.quietMode ? "Sound: Off" : "Sound: On";
+}
+
+function getPreviewWindowBounds() {
+  const floorY = sim?.state.layout.floorY ?? viewH - CONFIG.dockOffsetPx;
+  const winW = Math.min(460, viewW * 0.42);
+  const winH = Math.min(260, floorY * 0.46);
+  const wx = Math.round((viewW - winW) / 2);
+  const wy = Math.round(Math.max(88, floorY - winH - 110));
+  return { x: wx, y: wy, w: winW, h: winH };
 }
 
 function getAllHitboxes() {
@@ -616,11 +633,13 @@ function render(nowMs = performance.now()) {
       drawKnockRipples(s.x + s.facing * 56, drawYBase - 54, nowMs);
     }
 
-    // Clean pill name tag fades smoothly when entering couch or house
+    // Clean pill name tag follows the pet smoothly onto window perches
     if (shadowFade > 0.05) {
+      const onWindow = s.state === "perch" || s.state === "climb" || s.state === "drop";
+      const pillY = onWindow ? drawYBase + 24 : floorY + 14;
       ctx.save();
       ctx.globalAlpha = shadowFade;
-      drawNamePill(s.x, floorY + 14, s.profile.name);
+      drawNamePill(s.x, pillY, s.profile.name);
       ctx.restore();
     }
 
@@ -848,6 +867,7 @@ houseMenu.addEventListener("click", (e) => {
   if (action === "ball") sim.pickToy("ball");
   else if (action === "bear") sim.pickToy("bear");
   else if (action === "bone") sim.pickToy("bone");
+  else if (action === "climb") sim.climbWindow(isPreview ? getPreviewWindowBounds() : null);
   else if (action === "coat") sim.cycleCoat();
   else if (action === "quiet") sim.toggleQuietMode();
   else if (action === "replay") {
@@ -888,6 +908,7 @@ if (previewHud) {
     else if (q === "spin") sim.tailChase();
     else if (q === "flop") sim.bellyFlop();
     else if (q === "couch") sim.clickCouch();
+    else if (q === "climb") sim.climbWindow(isPreview ? getPreviewWindowBounds() : null);
     else if (q === "sleep") {
       if (sim.state.state === "sleep") sim.wakeUp();
       else sim.goToSleep(true);
@@ -957,6 +978,24 @@ async function boot() {
     affection: 12,
   };
 
+  const BRAIN_STORAGE_KEY = "cozy_brain_memory_v2";
+  let brainSaveTimer = null;
+  function scheduleSaveBrainMemory(mem) {
+    if (brainSaveTimer) clearTimeout(brainSaveTimer);
+    brainSaveTimer = setTimeout(() => {
+      brainSaveTimer = null;
+      if (tauriCore) {
+        invoke("save_brain_memory", { memory: mem }).catch(() => {});
+      } else {
+        try {
+          localStorage.setItem(BRAIN_STORAGE_KEY, JSON.stringify(mem));
+        } catch {
+          // Ignore storage quota or private-mode errors
+        }
+      }
+    }, 600);
+  }
+
   const audio = createAudio(() => sim?.state.quietMode);
   sim = createPetSimulation({
     profile: saved,
@@ -964,6 +1003,7 @@ async function boot() {
     height: viewH,
     audio,
     onProfileChange: (p) => invoke("save_profile", { profile: p }).catch(() => {}),
+    onMemoryChange: scheduleSaveBrainMemory,
   });
 
   // Load the Python-trained Contextual Bandit Q-table into the live pet brain
@@ -977,6 +1017,31 @@ async function boot() {
     // Runs smoothly with pure Utility AI if memory file is absent
   }
 
+  // Merge user-persisted Q-table & drives from disk (Tauri) or localStorage (preview)
+  try {
+    let persisted = null;
+    if (tauriCore) {
+      persisted = await invoke("load_brain_memory");
+    } else {
+      const raw = localStorage.getItem(BRAIN_STORAGE_KEY);
+      if (raw) persisted = JSON.parse(raw);
+    }
+    if (persisted) {
+      sim.brain.loadMemory(persisted, { merge: true });
+    }
+  } catch {
+    // Corrupted saved memory never crashes the app
+  }
+
+  // Save gentle drive progression periodically every 30s
+  setInterval(() => {
+    if (sim) scheduleSaveBrainMemory(sim.brain.getMemory());
+  }, 30_000);
+
+  if (isPreview) {
+    sim.setActiveWindow(getPreviewWindowBounds());
+  }
+
   window.__COZY_DEBUG__ = () =>
     sim.brain.explain(sim.state.contextMode, sim.state.quietMode, true);
 
@@ -986,7 +1051,7 @@ async function boot() {
     pushHitboxes(true);
   });
   listen("os-snapshot", (snap) => {
-    if (snap?.mode) sim.applyOsContext(snap.mode, snap.app_name || "");
+    if (snap?.mode) sim.applyOsContext(snap.mode, snap.app_name || "", snap.window_bounds);
   });
   listen("cursor-pos", (pos) => {
     if (pos && sim.state.heldToy) sim.updateCursor(pos.x, pos.y);

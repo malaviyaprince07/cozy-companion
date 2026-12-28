@@ -219,4 +219,38 @@ for (let i = 0; i < 4; i++) catCoats.add(sim.cycleCoat());
 assert.equal(catCoats.size, 4, "All 4 cat coat palettes should be reachable");
 assert.equal(sim.state.profile.coat, "tabby", "Cat coat cycle wraps back to tabby");
 
-console.log("All 18 Cozy Companion smoke checks passed.");
+// 19. Persistent AI brain memory merges saved Q-values + drives & emits onMemoryChange
+let persistedSnap = null;
+const memSim = createPetSimulation({
+  profile: { pet_type: "cat", name: "Mochi", affection: 30 },
+  now: () => fakeNow,
+  rng: () => 0.4,
+  onMemoryChange: (m) => {
+    persistedSnap = m;
+  },
+});
+memSim.brain.loadMemory({ q_table: { "coding:content": { code_watch: 0.4 } } });
+memSim.brain.learn(0.9, "idle", "climb_window");
+assert.ok(persistedSnap && persistedSnap.version === 2, "onMemoryChange emits v2 memory snapshot");
+const restoredSim = createPetSimulation({ profile: { pet_type: "cat", name: "Mochi" }, rng: () => 0.4 });
+restoredSim.brain.loadMemory({ q_table: { "coding:content": { code_watch: 0.4 } } });
+restoredSim.brain.loadMemory(persistedSnap, { merge: true });
+const mergedMem = restoredSim.brain.getMemory();
+assert.equal(mergedMem.q_table["coding:content"].code_watch, 0.4, "Baseline Python Q-values stay intact");
+assert.ok(mergedMem.q_table["idle:content"].climb_window > 0, "User-learned Q-values persist across reload");
+
+// 20. Window climbing & mood-aware perch + safe meeting drop
+const winBounds = { x: 400, y: 260, w: 460, h: 260 };
+assert.equal(sim.climbWindow(winBounds), true);
+assert.equal(sim.state.state, "climb");
+stepSeconds(sim, 1.4);
+assert.equal(sim.state.state, "perch", "Pet lands smoothly onto window top edge");
+assert.equal(Math.round(sim.state.y), 260, "Perched pet rests cleanly on window top edge");
+const perchHitbox = sim.getHitboxes().find((b) => b.id === "pet");
+assert.ok(perchHitbox && perchHitbox.y < 260, "Pet hitbox moves up to window perch");
+sim.dropFromWindow();
+assert.equal(sim.state.state, "drop");
+stepSeconds(sim, 1.2);
+assert.equal(Math.round(sim.state.y), sim.state.layout.floorY + CONFIG.physics.petGroundYOffset);
+
+console.log("All 20 Cozy Companion smoke checks passed.");
