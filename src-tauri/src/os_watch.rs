@@ -127,7 +127,7 @@ fn read_browser_tab_title_once(app: &AppHandle, browser: &str) -> Option<String>
             if guard.apple_script_disabled {
                 return None;
             }
-        }
+        };
     }
 
     let script = if browser.to_lowercase().contains("safari") {
