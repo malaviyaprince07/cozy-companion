@@ -1,27 +1,21 @@
 /**
- * Cozy Companion Live 30 fps Cozy Pixel-Art Rig (Pure Canvas 2D, Zero Dependencies).
+ * Cozy Companion Live 30 fps 24-Bit High-Resolution Pixel-Art Rig (Pure Canvas 2D, Zero Deps).
  *
- * Renders a real articulated multi-joint skeleton onto a crisp low-res offscreen pixel
- * buffer (104x88) and blits it with nearest-neighbor scaling onto the main overlay.
- * Result: 100% authentic, consistent-pixel-size hi-bit pixel art whose 4 legs, tail,
- * ears, eyes, mouth, and acting paws ALL move fluidly at 30 fps!
- *
- * Species-authentic behaviors:
- *  - Golden Pup (dog): eager bouncy trot, wagging cream-tipped tail, floppy bouncing ears,
- *    happy panting tongue, soft eyebrow expressions, loyal cursor tracking.
- *  - Tabby Cat (cat): graceful low prowl, slow hypnotic striped tail sway, forehead M-stripes,
- *    happy paw-kneading ("making biscuits"), calm slow-blink, delicate whiskers.
- *
- * Local rig coordinates:
- *   Origin (0, 0) = center of feet on the floor line.
- *   Character faces RIGHT (+X). Caller flips X when facing left.
+ * Features:
+ *  - High-res 136x112 24-bit RGBA offscreen pixel buffer blitted nearest-neighbor
+ *    for crisp, rich hi-bit pixel art where ALL 4 legs, tail, ears, eyes, mouth,
+ *    and acting paws genuinely move fluidly at 30 fps!
+ *  - 8 handcrafted coat color palettes (4 dogs + 4 cats) with rich 4-tone fur shading,
+ *    tabby stripes, calico patches, shiba urajiro markings, toe lines & glossy 2-highlight eyes.
+ *  - Species-authentic behaviors: dog bouncy trot, wagging tongue & eyebrows;
+ *    cat graceful prowl, forehead M-stripes, happy paw-kneading & calm slow-blink.
  */
 
-const BUF_W = 112;
-const BUF_H = 92;
-const FOOT_X = 56;
-const FOOT_Y = 84;
-const PIXEL_SCALE = 1.65; // ~185x152 logical screen footprint at crisp pixel density
+const BUF_W = 136;
+const BUF_H = 112;
+const FOOT_X = 68;
+const FOOT_Y = 102;
+const PIXEL_SCALE = 1.38;
 
 let bufCanvas = null;
 let bufCtx = null;
@@ -36,31 +30,115 @@ function ensureBuffer() {
   bufCtx.imageSmoothingEnabled = false;
 }
 
-const PALETTES = {
-  dog: {
-    outline: "#321d14",
+export const COAT_OPTIONS = {
+  dog: ["golden", "cream", "cocoa", "shiba"],
+  cat: ["tabby", "calico", "tuxedo", "lavender"],
+};
+
+export const COAT_PALETTES = {
+  // --- DOG COATS ---
+  golden: {
+    label: "Golden Honey",
+    outline: "#2e1a12",
     fur: "#e6b35e",
-    furLight: "#f7d894",
-    furDark: "#c28638",
-    furFar: "#b0742c",
-    cream: "#fff4de",
-    ear: "#b8783c",
-    earDark: "#875022",
-    nose: "#382016",
-    blush: "rgba(244, 144, 142, 0.50)",
+    furLight: "#f8dc9a",
+    furRim: "#ffefc2",
+    furDark: "#c08434",
+    furFar: "#a96f28",
+    cream: "#fff5e0",
+    ear: "#b47438",
+    earDark: "#824c20",
+    nose: "#361f16",
+    blush: "rgba(246, 144, 142, 0.50)",
     tongue: "#ef6c7e",
     collar: "#d94d48",
     bell: "#ffd55c",
     stripe: null,
-    eyeIris: "#5c3420",
+    patchA: null,
+    patchB: null,
+    eyeIris: "#5d3520",
     brow: "#b47430",
+    whiskers: null,
   },
-  cat: {
-    outline: "#321d14",
+  cream: {
+    label: "Cream Cloud",
+    outline: "#3b2c24",
+    fur: "#f2e6d0",
+    furLight: "#fcf6eb",
+    furRim: "#ffffff",
+    furDark: "#d8c4a6",
+    furFar: "#c6b092",
+    cream: "#fffcf6",
+    ear: "#d4b48c",
+    earDark: "#ae8c66",
+    nose: "#6e4842",
+    blush: "rgba(244, 162, 168, 0.52)",
+    tongue: "#f28496",
+    collar: "#68a888",
+    bell: "#f4c85c",
+    stripe: null,
+    patchA: null,
+    patchB: null,
+    eyeIris: "#563b2a",
+    brow: "#c8a882",
+    whiskers: null,
+  },
+  cocoa: {
+    label: "Cocoa Mocha",
+    outline: "#22140e",
+    fur: "#7a4e36",
+    furLight: "#98684c",
+    furRim: "#b68666",
+    furDark: "#583422",
+    furFar: "#482a1a",
+    cream: "#e8ccb0",
+    ear: "#4f2e1d",
+    earDark: "#381e12",
+    nose: "#261610",
+    blush: "rgba(232, 128, 134, 0.44)",
+    tongue: "#ec7284",
+    collar: "#cc5674",
+    bell: "#ffd664",
+    stripe: null,
+    patchA: null,
+    patchB: null,
+    eyeIris: "#8c5828",
+    brow: "#d9ab80",
+    whiskers: null,
+  },
+  shiba: {
+    label: "Cinnamon Fox",
+    outline: "#2c1810",
+    fur: "#d97834",
+    furLight: "#ee9852",
+    furRim: "#fbbc7e",
+    furDark: "#b05620",
+    furFar: "#964618",
+    cream: "#fff4df",
+    ear: "#c66224",
+    earDark: "#8e4014",
+    nose: "#2a1812",
+    blush: "rgba(246, 138, 130, 0.48)",
+    tongue: "#ef6c7e",
+    collar: "#3c5288",
+    bell: "#ffd45c",
+    stripe: null,
+    patchA: null,
+    patchB: null,
+    eyeIris: "#4c2c1a",
+    brow: "#fff0d0",
+    whiskers: null,
+  },
+
+  // --- CAT COATS ---
+  tabby: {
+    label: "Ginger Tabby",
+    outline: "#301b12",
     fur: "#ee9544",
     furLight: "#fbbd78",
-    furDark: "#c86c26",
-    furFar: "#ae591a",
+    furRim: "#ffe0ad",
+    furDark: "#c66c26",
+    furFar: "#aa561a",
     cream: "#fff5e2",
     ear: "#ee9544",
     earDark: "#c26822",
@@ -70,18 +148,100 @@ const PALETTES = {
     tongue: "#ee7884",
     collar: "#4c96d8",
     bell: "#ffd55c",
-    stripe: "#ab521a",
+    stripe: "#a84e18",
+    patchA: null,
+    patchB: null,
     eyeIris: "#8ea83e",
     brow: null,
+    whiskers: "rgba(255, 252, 246, 0.90)",
+  },
+  calico: {
+    label: "Cozy Calico",
+    outline: "#2b1c16",
+    fur: "#f8efe0",
+    furLight: "#fffaf2",
+    furRim: "#ffffff",
+    furDark: "#dfd0bc",
+    furFar: "#c8b8a2",
+    cream: "#fffdf8",
+    ear: "#e28d46",
+    earDark: "#4a3228",
+    earInner: "#f6acb4",
+    nose: "#e48a92",
+    blush: "rgba(246, 152, 160, 0.48)",
+    tongue: "#ee7e8c",
+    collar: "#4ba69c",
+    bell: "#ffd55c",
+    stripe: null,
+    patchA: "#e28d46",
+    patchB: "#423028",
+    eyeIris: "#c89634",
+    brow: null,
+    whiskers: "rgba(255, 255, 255, 0.92)",
+  },
+  tuxedo: {
+    label: "Midnight Tux",
+    outline: "#12101a",
+    fur: "#2e3144",
+    furLight: "#444862",
+    furRim: "#606684",
+    furDark: "#202230",
+    furFar: "#1a1c28",
+    cream: "#f8f6f2",
+    ear: "#2e3144",
+    earDark: "#1c1e2a",
+    earInner: "#e6a4b0",
+    nose: "#e4909a",
+    blush: "rgba(244, 150, 168, 0.40)",
+    tongue: "#ee7c8e",
+    collar: "#d94e52",
+    bell: "#ffd664",
+    stripe: null,
+    patchA: null,
+    patchB: null,
+    eyeIris: "#e8be42",
+    brow: null,
+    whiskers: "rgba(248, 248, 252, 0.92)",
+  },
+  lavender: {
+    label: "Dreamy Lilac",
+    outline: "#2c2234",
+    fur: "#b8a6cc",
+    furLight: "#d2c4e2",
+    furRim: "#ece4f4",
+    furDark: "#9682ae",
+    furFar: "#7e6b96",
+    cream: "#faf6ff",
+    ear: "#b8a6cc",
+    earDark: "#8c78a4",
+    earInner: "#f2b4c8",
+    nose: "#dc8ca6",
+    blush: "rgba(246, 158, 186, 0.46)",
+    tongue: "#ec84a0",
+    collar: "#d87a98",
+    bell: "#ffe07a",
+    stripe: "#7e6896",
+    patchA: null,
+    patchB: null,
+    eyeIris: "#78c2b2",
+    brow: null,
+    whiskers: "rgba(255, 250, 255, 0.90)",
   },
 };
 
-function drawCapsule(ctx, x0, y0, x1, y1, r, fill, outline, lw = 1.6) {
+export function resolveCoatPalette(profile) {
+  const species = profile?.pet_type === "cat" ? "cat" : "dog";
+  const allowed = COAT_OPTIONS[species];
+  const coatKey = allowed.includes(profile?.coat) ? profile.coat : allowed[0];
+  return { species, coatKey, palette: COAT_PALETTES[coatKey] };
+}
+
+function drawCapsule(ctx, x0, y0, x1, y1, r, fill, stroke, lw = 1.6) {
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  if (outline) {
-    ctx.strokeStyle = outline;
+  if (stroke) {
+    ctx.strokeStyle = stroke;
     ctx.lineWidth = r * 2 + lw * 2;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -112,7 +272,7 @@ function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, ra
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = outline;
-  ctx.lineWidth = radius * 2 + 2.8;
+  ctx.lineWidth = radius * 2 + 3.2;
   ctx.beginPath();
   ctx.moveTo(hx, hy);
   ctx.lineTo(kx, ky);
@@ -127,21 +287,25 @@ function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, ra
   ctx.lineTo(footX, footY);
   ctx.stroke();
 
-  // Cozy rounded paw
+  // Rounded cozy paw + crisp toe ticks
   ctx.fillStyle = pawFill;
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.ellipse(footX + 1.8, footY + 0.5, radius + 2.2, radius * 0.85, 0, 0, Math.PI * 2);
+  ctx.ellipse(footX + 2.2, footY + 0.6, radius + 2.6, radius * 0.86, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  ctx.fillStyle = outline;
+  ctx.fillRect(Math.round(footX + 2), Math.round(footY + 1), 1, 2.2);
+  ctx.fillRect(Math.round(footX + 4.4), Math.round(footY + 1), 1, 2.0);
   ctx.restore();
 }
 
 function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, isHappy = false) {
   const segs = species === "cat" ? 6 : 4;
-  const segLen = species === "cat" ? 6.6 : 5.4;
-  const baseR = species === "cat" ? 3.5 : 4.2;
+  const segLen = species === "cat" ? 8.0 : 6.4;
+  const baseR = species === "cat" ? 4.2 : 5.0;
   let px = baseX;
   let py = baseY;
   let ang = species === "cat" ? -2.28 : -2.35;
@@ -162,7 +326,7 @@ function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, 
   ctx.lineJoin = "round";
   for (let i = 0; i < pts.length - 1; i++) {
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = (baseR - i * 0.15) * 2 + 2.8;
+    ctx.lineWidth = (baseR - i * 0.18) * 2 + 3.2;
     ctx.beginPath();
     ctx.moveTo(pts[i].x, pts[i].y);
     ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
@@ -171,10 +335,11 @@ function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, 
   for (let i = 0; i < pts.length - 1; i++) {
     const isTip = i === pts.length - 2;
     let col = p.fur;
-    if (species === "dog" && isTip) col = p.cream;
-    if (species === "cat" && i % 2 === 1) col = p.stripe;
+    if ((species === "dog" || p.patchA) && isTip) col = p.patchB || p.cream;
+    if (p.stripe && i % 2 === 1) col = p.stripe;
+    if (p.patchA && i === 2) col = p.patchA;
     ctx.strokeStyle = col;
-    ctx.lineWidth = (baseR - i * 0.15) * 2;
+    ctx.lineWidth = (baseR - i * 0.18) * 2;
     ctx.beginPath();
     ctx.moveTo(pts[i].x, pts[i].y);
     ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
@@ -184,104 +349,113 @@ function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, 
 }
 
 function drawBackPopcornView(ctx, s, p, tSec, species) {
-  const breath = Math.sin(s.breathPhase) * 1.1;
+  const breath = Math.sin(s.breathPhase) * 1.3;
   const chew = Math.floor(tSec * 2.2) % 3;
 
   // Striped popcorn bucket beside right paw
-  const bx = 22;
+  const bx = 27;
   const by = -1;
   ctx.save();
   ctx.fillStyle = "#d94d48";
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.moveTo(bx - 10, by - 18);
-  ctx.lineTo(bx + 10, by - 18);
-  ctx.lineTo(bx + 8, by + 1);
-  ctx.lineTo(bx - 8, by + 1);
+  ctx.moveTo(bx - 12, by - 22);
+  ctx.lineTo(bx + 12, by - 22);
+  ctx.lineTo(bx + 9.5, by + 1);
+  ctx.lineTo(bx - 9.5, by + 1);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = "#fff8e8";
-  for (const sx of [-6, -1, 4]) {
-    ctx.fillRect(bx + sx, by - 17, 3, 17);
+  for (const sx of [-7.5, -1.5, 4.5]) {
+    ctx.fillRect(bx + sx, by - 20.5, 3.5, 20);
   }
-  for (const [px, py, r] of [[-6, -19, 3.8], [-1, -22, 4.4], [5, -20, 3.8], [1, -18, 3.6], [-4, -17, 3.2]]) {
+  for (const [px, py, r] of [[-7.5, -23, 4.6], [-1, -27, 5.2], [6, -24, 4.6], [1.5, -21, 4.2], [-4.5, -20.5, 3.8]]) {
     ctx.fillStyle = "#ffe896";
     ctx.beginPath();
     ctx.arc(bx + px, by + py, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
   }
   ctx.restore();
 
-  // Swaying tail peeking out left
-  drawMultiSegmentTail(ctx, species, p, -10, -8, tSec * 2.1, 0.72, false);
+  drawMultiSegmentTail(ctx, species, p, -12, -10, tSec * 2.1, 0.72, false);
 
   // Back torso
   ctx.save();
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.9;
   ctx.beginPath();
-  ctx.ellipse(0, -16 - breath * 0.3, 17, 15.5 + breath * 0.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -19 - breath * 0.4, 21, 19 + breath * 0.25, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  if (species === "cat") {
+  // Calico patches or tabby stripes
+  if (p.patchA) {
+    ctx.fillStyle = p.patchA;
+    ctx.beginPath();
+    ctx.ellipse(-9, -22, 8, 9, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = p.patchB;
+    ctx.beginPath();
+    ctx.ellipse(10, -17, 7, 8, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.stripe) {
     ctx.fillStyle = p.stripe;
-    for (const dy of [-21, -15, -9]) {
+    for (const dy of [-25, -18, -11]) {
       ctx.beginPath();
-      ctx.ellipse(0, dy, 8.5, 1.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, dy, 10, 2.2, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   // Right arm scooping popcorn
-  let pawX = 15;
-  let pawY = -12;
+  let pawX = 18;
+  let pawY = -14;
   if (chew === 1) {
     pawX = bx - 1;
-    pawY = by - 20;
+    pawY = by - 25;
   } else if (chew === 2) {
-    pawX = 11;
-    pawY = -36;
+    pawX = 14;
+    pawY = -44;
   }
-  drawCapsule(ctx, 11, -20, pawX, pawY, 4.2, species === "dog" ? p.cream : p.fur, p.outline, 1.4);
+  drawCapsule(ctx, 13, -24, pawX, pawY, 5.2, species === "dog" ? p.cream : p.fur, p.outline, 1.7);
   if (chew === 2) {
     ctx.fillStyle = "#ffe896";
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.0;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(pawX, pawY - 4, 3.0, 0, Math.PI * 2);
+    ctx.arc(pawX, pawY - 4.8, 3.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
   // Head (back view)
-  const headY = -39 - breath * 0.4;
+  const headY = -47 - breath * 0.5;
   if (species === "dog") {
     for (const side of [-1, 1]) {
       ctx.fillStyle = p.ear;
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(side * 17, headY + 2.5, 6.2, 10.5, side * 0.24, 0, Math.PI * 2);
+      ctx.ellipse(side * 21, headY + 3, 7.6, 13, side * 0.24, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
   } else {
     for (const side of [-1, 1]) {
-      ctx.fillStyle = p.fur;
+      ctx.fillStyle = side === -1 && p.patchA ? p.patchA : side === 1 && p.patchB ? p.patchB : p.fur;
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(side * 16, headY - 5);
-      ctx.lineTo(side * 18, headY - 21);
-      ctx.lineTo(side * 5, headY - 14);
+      ctx.moveTo(side * 19, headY - 6);
+      ctx.lineTo(side * 22, headY - 26);
+      ctx.lineTo(side * 6, headY - 17);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -290,33 +464,31 @@ function drawBackPopcornView(ctx, s, p, tSec, species) {
 
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.9;
   ctx.beginPath();
-  ctx.ellipse(0, headY, 18.5, 16, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, headY, 22.5, 19.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  if (species === "cat") {
+  if (p.stripe) {
     ctx.fillStyle = p.stripe;
-    for (const dy of [-8, -2, 4]) {
+    for (const dy of [-10, -2, 5]) {
       ctx.beginPath();
-      ctx.ellipse(0, headY + dy, 6.5, 1.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, headY + dy, 8, 1.9, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Collar peeking from back
   ctx.fillStyle = p.collar;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.3;
-  ctx.fillRect(-11, -28, 22, 5);
-  ctx.strokeRect(-11, -28, 22, 5);
+  ctx.lineWidth = 1.6;
+  ctx.fillRect(-14, -34, 28, 6);
+  ctx.strokeRect(-14, -34, 28, 6);
   ctx.restore();
 }
 
 function drawSkeleton(ctx, s, nowMs) {
-  const species = s.profile?.pet_type === "cat" ? "cat" : "dog";
-  const p = PALETTES[species];
+  const { species, palette: p } = resolveCoatPalette(s.profile);
   const tSec = nowMs * 0.001;
   const st = s.state;
 
@@ -337,168 +509,179 @@ function drawSkeleton(ctx, s, nowMs) {
   const breath = Math.sin(s.breathPhase);
   const stridePhase = s.walkPhase;
 
-  // Compact cozy proportions (in pixel-buffer units)
   let torsoX = 0;
-  let torsoY = (species === "cat" ? -21 : -22) - breath * 0.9;
-  let torsoRx = species === "cat" ? 19 : 20;
-  let torsoRy = species === "cat" ? 12 : 13 + breath * 0.35;
+  let torsoY = (species === "cat" ? -26 : -27) - breath * 1.1;
+  let torsoRx = species === "cat" ? 23 : 24.5;
+  let torsoRy = species === "cat" ? 14.5 : 15.8 + breath * 0.4;
   let torsoTilt = 0;
 
   if (isMoving) {
-    torsoY = -23 + Math.abs(Math.sin(stridePhase)) * (isFast ? -3.0 : -1.6);
+    torsoY = -28 + Math.abs(Math.sin(stridePhase)) * (isFast ? -3.6 : -2.0);
     torsoTilt = Math.sin(stridePhase) * (isFast ? 0.065 : 0.032);
   } else if (isEatOrDrink) {
-    torsoY = -19 + Math.sin(tSec * 9) * 0.9;
+    torsoY = -23 + Math.sin(tSec * 9) * 1.1;
     torsoTilt = 0.24;
   } else if (isFlop) {
-    torsoY = -11;
-    torsoRx = 22;
-    torsoRy = 10.5;
+    torsoY = -13.5;
+    torsoRx = 27;
+    torsoRy = 12.8;
     torsoTilt = -0.09;
   } else if (st === "music") {
-    torsoY = -22 + Math.abs(Math.sin(s.vibePhase)) * -3.2;
+    torsoY = -27 + Math.abs(Math.sin(s.vibePhase)) * -3.8;
     torsoTilt = Math.sin(s.vibePhase) * 0.085;
   }
 
-  const hipBackX = torsoX - 12.5;
-  const hipBackY = torsoY + 3.5;
-  const shFrontX = torsoX + 11.5;
-  const shFrontY = torsoY + 4.0;
+  const hipBackX = torsoX - 15;
+  const hipBackY = torsoY + 4.4;
+  const shFrontX = torsoX + 14;
+  const shFrontY = torsoY + 5.0;
 
-  const strideAmp = isFast ? 13.5 : 9.0;
-  const liftAmp = isFast ? 9.0 : 5.5;
+  const strideAmp = isFast ? 16.5 : 11.0;
+  const liftAmp = isFast ? 11.0 : 6.8;
 
   function strideFoot(baseX, phaseOffset) {
     if (!isMoving) {
-      if (isFlop) return { x: baseX + 6, y: -2 };
-      return { x: baseX, y: -1 };
+      if (isFlop) return { x: baseX + 7.5, y: -2.4 };
+      return { x: baseX, y: -1.4 };
     }
     const ph = stridePhase + phaseOffset;
     return {
       x: baseX + Math.cos(ph) * strideAmp,
-      y: -1 - Math.max(0, Math.sin(ph)) * liftAmp,
+      y: -1.4 - Math.max(0, Math.sin(ph)) * liftAmp,
     };
   }
 
-  const fBL = strideFoot(hipBackX - 1.5, Math.PI);
-  const fFL = strideFoot(shFrontX - 1.5, 0);
-  const fBR = strideFoot(hipBackX + 1.5, 0);
-  const fFR = strideFoot(shFrontX + 2.5, Math.PI);
+  const fBL = strideFoot(hipBackX - 2, Math.PI);
+  const fFL = strideFoot(shFrontX - 2, 0);
+  const fBR = strideFoot(hipBackX + 2, 0);
+  const fFR = strideFoot(shFrontX + 3, Math.PI);
 
-  // Species & action limb overrides!
   if (isTyping) {
-    fFR.x = 22;
-    fFR.y = -12 + Math.sin(tSec * 16) * 3.2;
-    fFL.x = 18;
-    fFL.y = -10 + Math.cos(tSec * 16) * 2.8;
+    fFR.x = 27;
+    fFR.y = -14 + Math.sin(tSec * 16) * 3.8;
+    fFL.x = 22;
+    fFL.y = -12 + Math.cos(tSec * 16) * 3.4;
   } else if (isKnocking) {
     const tap = Math.sin(tSec * 13);
-    fFR.x = 26 + tap * 3.8;
-    fFR.y = -30 - Math.abs(tap) * 3.8;
+    fFR.x = 32 + tap * 4.5;
+    fFR.y = -36 - Math.abs(tap) * 4.6;
   } else if (isCatKnead) {
-    // Authentic happy cat "making biscuits" kneading paws!
-    fFR.y = -2 - Math.max(0, Math.sin(tSec * 7.5)) * 6;
-    fFL.y = -2 - Math.max(0, Math.sin(tSec * 7.5 + Math.PI)) * 6;
+    fFR.y = -2.4 - Math.max(0, Math.sin(tSec * 7.5)) * 7;
+    fFL.y = -2.4 - Math.max(0, Math.sin(tSec * 7.5 + Math.PI)) * 7;
   } else if (st === "happy" && species === "dog") {
-    // Eager dog happy front paw bounce!
-    fFR.x = shFrontX + 8;
-    fFR.y = -11 + Math.sin(tSec * 10) * 3.5;
+    fFR.x = shFrontX + 9.5;
+    fFR.y = -13 + Math.sin(tSec * 10) * 4.2;
   }
 
-  // 1. Far-side legs (depth-shaded)
-  drawLeg2Bone(ctx, hipBackX - 2, hipBackY, fBL.x, fBL.y, 10.5, 10.5, -1, 3.8, p.furFar, p.furFar, p.outline);
-  drawLeg2Bone(ctx, shFrontX - 2, shFrontY, fFL.x, fFL.y, 10.0, 10.5, 1, 3.7, p.furFar, p.furFar, p.outline);
+  // 1. Far-side legs (depth shaded)
+  drawLeg2Bone(ctx, hipBackX - 2.4, hipBackY, fBL.x, fBL.y, 12.8, 12.8, -1, 4.6, p.furFar, p.furFar, p.outline);
+  drawLeg2Bone(ctx, shFrontX - 2.4, shFrontY, fFL.x, fFL.y, 12.2, 12.8, 1, 4.4, p.furFar, p.furFar, p.outline);
 
   // 2. Multi-segment swaying tail
   const tailEnergy = isHappy ? 1.55 : isMoving ? 1.25 : 0.72;
   const tailPhase = st === "music" ? s.vibePhase : tSec * (isFast ? 6.5 : species === "cat" ? 2.4 : 3.8);
-  drawMultiSegmentTail(ctx, species, p, torsoX - torsoRx + 3, torsoY - 2, tailPhase, tailEnergy, isHappy);
+  drawMultiSegmentTail(ctx, species, p, torsoX - torsoRx + 3.6, torsoY - 2.5, tailPhase, tailEnergy, isHappy);
 
-  // 3. Breathing torso
+  // 3. Breathing torso with 4-tone 24-bit fur shading
   ctx.save();
   ctx.translate(torsoX, torsoY);
   ctx.rotate(torsoTilt);
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.9;
   ctx.beginPath();
   ctx.ellipse(0, 0, torsoRx, torsoRy, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Back highlight + cream belly fluff
+  // Warm upper highlight + bright top rim
   ctx.fillStyle = p.furLight;
   ctx.beginPath();
-  ctx.ellipse(-1, -torsoRy * 0.50, torsoRx * 0.62, torsoRy * 0.28, -0.04, 0, Math.PI * 2);
+  ctx.ellipse(-1.5, -torsoRy * 0.48, torsoRx * 0.68, torsoRy * 0.34, -0.04, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = p.furRim;
+  ctx.beginPath();
+  ctx.ellipse(-3, -torsoRy * 0.64, torsoRx * 0.42, torsoRy * 0.16, -0.04, 0, Math.PI * 2);
   ctx.fill();
 
+  // Soft cream belly / tuxedo bib
   ctx.fillStyle = p.cream;
   ctx.beginPath();
-  ctx.ellipse(5, torsoRy * 0.44, torsoRx * 0.52, torsoRy * 0.44, 0.1, 0, Math.PI * 2);
+  ctx.ellipse(6.5, torsoRy * 0.46, torsoRx * 0.56, torsoRy * 0.46, 0.1, 0, Math.PI * 2);
   ctx.fill();
 
-  if (species === "cat") {
+  // Calico patches or tabby flank stripes
+  if (p.patchA) {
+    ctx.fillStyle = p.patchA;
+    ctx.beginPath();
+    ctx.ellipse(-10, -4, 7.5, 6.2, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = p.patchB;
+    ctx.beginPath();
+    ctx.ellipse(1, -7, 6.0, 4.8, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.stripe) {
     ctx.fillStyle = p.stripe;
-    for (const sx of [-10, -4, 3]) {
+    for (const sx of [-12, -4.5, 3.5]) {
       ctx.beginPath();
-      ctx.ellipse(sx, -4, 2.0, 5.2, 0.14, 0, Math.PI * 2);
+      ctx.ellipse(sx, -5, 2.4, 6.4, 0.14, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   ctx.restore();
 
   // 4. Near-side legs + seamless fur joint caps
-  const pawCol = species === "dog" ? p.cream : p.fur;
-  drawLeg2Bone(ctx, hipBackX + 1.5, hipBackY, fBR.x, fBR.y, 10.5, 10.5, -1, 4.2, p.fur, pawCol, p.outline);
-  drawLeg2Bone(ctx, shFrontX + 1.5, shFrontY, fFR.x, fFR.y, 10.5, 11.0, 1, 4.0, p.fur, pawCol, p.outline);
+  const pawCol = species === "dog" || s.profile?.coat === "tuxedo" ? p.cream : p.fur;
+  drawLeg2Bone(ctx, hipBackX + 1.8, hipBackY, fBR.x, fBR.y, 12.8, 12.8, -1, 5.1, p.fur, pawCol, p.outline);
+  drawLeg2Bone(ctx, shFrontX + 1.8, shFrontY, fFR.x, fFR.y, 12.8, 13.4, 1, 4.9, p.fur, pawCol, p.outline);
   ctx.fillStyle = p.fur;
   ctx.beginPath();
-  ctx.ellipse(hipBackX + 1.5, hipBackY - 0.5, 6.2, 5.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(hipBackX + 1.8, hipBackY - 0.6, 7.6, 6.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(shFrontX + 1.5, shFrontY - 0.5, 5.8, 4.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(shFrontX + 1.8, shFrontY - 0.6, 7.0, 5.8, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // 5. Collar + swaying golden bell
-  const colX = torsoX + 13.5;
-  const colY = torsoY - 7;
+  const colX = torsoX + 16.5;
+  const colY = torsoY - 8.5;
   ctx.save();
   ctx.fillStyle = p.collar;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.7;
   ctx.beginPath();
-  ctx.ellipse(colX, colY, 8.2, 4.0, 0.30, 0, Math.PI * 2);
+  ctx.ellipse(colX, colY, 10.0, 4.8, 0.30, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  const bellSwing = Math.sin(tSec * (isMoving ? 10 : 3)) * 1.6;
+  const bellSwing = Math.sin(tSec * (isMoving ? 10 : 3)) * 1.9;
   ctx.fillStyle = p.bell;
   ctx.beginPath();
-  ctx.arc(colX + 6 + bellSwing * 0.35, colY + 5.8, 3.2, 0, Math.PI * 2);
+  ctx.arc(colX + 7.2 + bellSwing * 0.38, colY + 7.0, 3.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = "#fffbe6";
-  ctx.fillRect(Math.round(colX + 5), Math.round(colY + 4), 1.5, 1.5);
+  ctx.fillRect(Math.round(colX + 6), Math.round(colY + 5), 1.8, 1.8);
   ctx.restore();
 
   // 6. Articulated Expressive Head
-  let headX = torsoX + 16;
-  let headY = torsoY - 19 - breath * 0.6;
+  let headX = torsoX + 19.5;
+  let headY = torsoY - 23 - breath * 0.7;
   let headTilt = Math.sin(tSec * 1.4) * 0.03;
 
   if (isEatOrDrink) {
-    headX = torsoX + 23;
-    headY = torsoY + 8 + Math.abs(Math.sin(tSec * 9.5)) * 3.8;
+    headX = torsoX + 28;
+    headY = torsoY + 10 + Math.abs(Math.sin(tSec * 9.5)) * 4.5;
     headTilt = 0.54;
   } else if (isTyping) {
-    headY = torsoY - 15 + Math.sin(tSec * 10) * 1.1;
+    headY = torsoY - 18 + Math.sin(tSec * 10) * 1.4;
     headTilt = 0.22;
   } else if (st === "music") {
     headTilt = Math.sin(s.vibePhase) * 0.14;
-    headY = torsoY - 18 + Math.abs(Math.sin(s.vibePhase)) * -2;
+    headY = torsoY - 22 + Math.abs(Math.sin(s.vibePhase)) * -2.4;
   } else if (isFlop) {
-    headX = torsoX + 19;
-    headY = torsoY - 7;
+    headX = torsoX + 23;
+    headY = torsoY - 8.5;
     headTilt = 0.32;
   } else if (st === "happy") {
     headTilt = Math.sin(tSec * 6.5) * 0.08;
@@ -513,192 +696,202 @@ function drawSkeleton(ctx, s, nowMs) {
   // Far pointed ear for cat
   if (species === "cat") {
     ctx.save();
-    ctx.translate(6.5, -11);
+    ctx.translate(8, -13.5);
     ctx.rotate(0.24 - earBounce * 0.6);
-    ctx.fillStyle = p.furDark;
+    ctx.fillStyle = p.patchB || p.furDark;
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(-5.5, 4);
-    ctx.lineTo(1.5, -12);
-    ctx.lineTo(7, 3.5);
+    ctx.moveTo(-6.8, 4.8);
+    ctx.lineTo(1.8, -14.8);
+    ctx.lineTo(8.5, 4.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
-  // Head main shape
+  // Main head skull + 4-tone highlight
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.9;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 17.5, 14.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 21.5, 17.8, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Crown highlight
   ctx.fillStyle = p.furLight;
   ctx.beginPath();
-  ctx.ellipse(-1.5, -7.8, 9.5, 4.4, -0.1, 0, Math.PI * 2);
+  ctx.ellipse(-2, -9.5, 11.8, 5.4, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = p.furRim;
+  ctx.beginPath();
+  ctx.ellipse(-3, -11.5, 6.8, 2.4, -0.1, 0, Math.PI * 2);
   ctx.fill();
 
   if (species === "dog") {
-    // Cozy puppy tuft
     ctx.fillStyle = p.fur;
     ctx.beginPath();
-    ctx.ellipse(-1, -13.5, 4.5, 2.8, -0.12, 0, Math.PI * 2);
+    ctx.ellipse(-1.2, -16.6, 5.5, 3.4, -0.12, 0, Math.PI * 2);
     ctx.fill();
-  } else {
-    // Classic tabby forehead M-stripes
+  } else if (p.patchA) {
+    // Calico cute asymmetric brow patch
+    ctx.fillStyle = p.patchA;
+    ctx.beginPath();
+    ctx.ellipse(-7, -7, 7.2, 5.8, -0.25, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.stripe) {
     ctx.fillStyle = p.stripe;
-    for (const sx of [-4.5, 0, 4.5]) {
-      ctx.fillRect(sx - 1, -12.8, 2, sx === 0 ? 6.5 : 4.5);
+    for (const sx of [-5.5, 0, 5.5]) {
+      ctx.fillRect(sx - 1.2, -15.6, 2.4, sx === 0 ? 8 : 5.5);
     }
   }
 
   // Soft cream muzzle
   ctx.fillStyle = p.cream;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.ellipse(10, 4.6, species === "dog" ? 8.5 : 6.4, species === "dog" ? 6.2 : 4.8, 0.08, 0, Math.PI * 2);
+  ctx.ellipse(12.2, 5.6, species === "dog" ? 10.4 : 7.8, species === "dog" ? 7.6 : 5.8, 0.08, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   // Near ear (bouncy!)
   if (species === "dog") {
     ctx.save();
-    ctx.translate(-9.5, -2.5);
+    ctx.translate(-11.5, -3);
     ctx.rotate(0.28 + earBounce);
     ctx.fillStyle = p.ear;
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.ellipse(-1, 8.5, 6.8, 12.2, 0.12, 0, Math.PI * 2);
+    ctx.ellipse(-1.2, 10.5, 8.2, 15.0, 0.12, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = p.earDark;
+    ctx.beginPath();
+    ctx.ellipse(-3, 12, 3.0, 9.0, 0.12, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   } else {
     ctx.save();
-    ctx.translate(-7.5, -11);
+    ctx.translate(-9.2, -13.5);
     ctx.rotate(-0.20 + earBounce);
-    ctx.fillStyle = p.fur;
+    ctx.fillStyle = p.patchA || p.fur;
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(-6.5, 4.5);
-    ctx.lineTo(-1, -12.5);
-    ctx.lineTo(6.5, 3.5);
+    ctx.moveTo(-8, 5.5);
+    ctx.lineTo(-1.2, -15.4);
+    ctx.lineTo(8, 4.2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = p.earInner;
     ctx.beginPath();
-    ctx.moveTo(-4, 2.8);
-    ctx.lineTo(-0.5, -8);
-    ctx.lineTo(4, 2.2);
+    ctx.moveTo(-4.8, 3.4);
+    ctx.lineTo(-0.6, -9.8);
+    ctx.lineTo(4.8, 2.6);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  // Blush
+  // Blush cheeks
   ctx.fillStyle = p.blush;
   ctx.beginPath();
-  ctx.ellipse(2, 5.2, 3.8, 2.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(2.4, 6.4, 4.6, 2.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Dog soft expressive eyebrows
   if (species === "dog" && p.brow) {
     ctx.strokeStyle = p.brow;
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(-1, -7.2);
-    ctx.lineTo(3.5, isHappy ? -8.5 : -7.5);
-    ctx.moveTo(9, -7.0);
-    ctx.lineTo(13, isHappy ? -8.0 : -6.8);
+    ctx.moveTo(-1.2, -8.8);
+    ctx.lineTo(4.2, isHappy ? -10.5 : -9.2);
+    ctx.moveTo(11, -8.5);
+    ctx.lineTo(15.8, isHappy ? -9.8 : -8.2);
     ctx.stroke();
   }
 
-  // Smooth cursor-tracking pupils
-  const lookDx = Math.max(-1.4, Math.min(1.4, ((s.cursorX - s.x) * s.facing) * 0.006));
-  const lookDy = Math.max(-1.2, Math.min(1.2, (s.cursorY - (s.y - 68)) * 0.006));
+  // Cursor-tracking pupils
+  const lookDx = Math.max(-1.6, Math.min(1.6, ((s.cursorX - s.x) * s.facing) * 0.006));
+  const lookDy = Math.max(-1.4, Math.min(1.4, (s.cursorY - (s.y - 68)) * 0.006));
 
-  // Eyes (glossy tracking, blink / cat slow-blink, or happy arcs!)
   const catSlowBlink = species === "cat" && s.mood === "cozy" && Math.sin(tSec * 0.8) > 0.92;
-  for (const [ex, ey] of [[1.5, -2.0], [11.2, -1.4]]) {
+  for (const [ex, ey] of [[1.8, -2.4], [13.8, -1.7]]) {
     if (s.blinking || isEatOrDrink || catSlowBlink) {
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 1.9;
+      ctx.lineWidth = 2.2;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(ex - 2.8, ey + 0.8);
-      ctx.lineTo(ex + 2.8, ey + 0.8);
+      ctx.moveTo(ex - 3.4, ey + 1.0);
+      ctx.lineTo(ex + 3.4, ey + 1.0);
       ctx.stroke();
     } else if (st === "happy" || st === "music" || isFlop) {
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 1.9;
+      ctx.lineWidth = 2.2;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.arc(ex, ey + 1.8, 3.0, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.arc(ex, ey + 2.2, 3.8, Math.PI * 1.12, Math.PI * 1.88);
       ctx.stroke();
     } else {
       ctx.fillStyle = p.outline;
       ctx.beginPath();
-      ctx.ellipse(ex, ey, 3.4, 4.0, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, ey, 4.2, 4.9, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = p.eyeIris;
       ctx.beginPath();
-      ctx.ellipse(ex + lookDx * 0.5, ey + lookDy * 0.5 + 0.6, 2.2, 2.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex + lookDx * 0.5, ey + lookDy * 0.5 + 0.7, 2.7, 3.1, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#180e0a";
       ctx.beginPath();
-      ctx.arc(ex + lookDx, ey + lookDy, 1.4, 0, Math.PI * 2);
+      ctx.arc(ex + lookDx, ey + lookDy, 1.7, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#fffdf6";
-      ctx.fillRect(Math.round(ex - 1.6), Math.round(ey - 2.2), 1.6, 1.6);
-      ctx.fillRect(Math.round(ex + 0.8), Math.round(ey + 0.6), 1.0, 1.0);
+      ctx.fillRect(Math.round(ex - 2.0), Math.round(ey - 2.6), 2.0, 2.0);
+      ctx.fillRect(Math.round(ex + 1.0), Math.round(ey + 0.8), 1.2, 1.2);
     }
   }
 
   // Cute wet nose
   ctx.fillStyle = p.nose;
   ctx.beginPath();
-  ctx.ellipse(14.5, 2.6, species === "dog" ? 2.9 : 2.1, species === "dog" ? 2.1 : 1.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(17.8, 3.2, species === "dog" ? 3.5 : 2.5, species === "dog" ? 2.5 : 1.8, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.65)";
-  ctx.fillRect(13, 1.3, 1.5, 1.1);
+  ctx.fillStyle = "rgba(255,255,255,0.68)";
+  ctx.fillRect(16, 1.6, 1.8, 1.4);
 
   // Expressive mouth & panting pink tongue
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.3;
+  ctx.lineWidth = 1.6;
   ctx.lineCap = "round";
   if (isHappy && !isEatOrDrink) {
-    const pant = Math.sin(tSec * 12) * 0.9;
+    const pant = Math.sin(tSec * 12) * 1.1;
     ctx.beginPath();
-    ctx.arc(11.8, 5.8, 2.8, 0, Math.PI);
+    ctx.arc(14.5, 7.2, 3.4, 0, Math.PI);
     ctx.stroke();
     ctx.fillStyle = p.tongue;
     ctx.beginPath();
-    ctx.ellipse(12.2, 8.8 + pant * 0.4, 2.5, 3.3, 0.14, 0, Math.PI * 2);
+    ctx.ellipse(15.0, 10.8 + pant * 0.5, 3.0, 4.0, 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.moveTo(9.2, 6.4);
-    ctx.quadraticCurveTo(11.8, 8.6, 14.2, 6.4);
+    ctx.moveTo(11.4, 7.8);
+    ctx.quadraticCurveTo(14.5, 10.6, 17.4, 7.8);
     ctx.stroke();
   }
 
-  // Delicate cat whiskers
-  if (species === "cat") {
-    ctx.strokeStyle = "rgba(255, 252, 246, 0.88)";
-    ctx.lineWidth = 0.9;
-    for (const wy of [2.6, 4.9, 7.2]) {
+  // Delicate whiskers
+  if (p.whiskers) {
+    ctx.strokeStyle = p.whiskers;
+    ctx.lineWidth = 1.0;
+    for (const wy of [3.2, 6.0, 8.8]) {
       ctx.beginPath();
-      ctx.moveTo(14.5, wy);
-      ctx.lineTo(23.5, wy + (wy - 4.9) * 0.45);
+      ctx.moveTo(17.8, wy);
+      ctx.lineTo(29.0, wy + (wy - 6.0) * 0.45);
       ctx.stroke();
     }
   }
@@ -709,7 +902,6 @@ function drawSkeleton(ctx, s, nowMs) {
 export function drawArticulatedPet(ctx, s, nowMs) {
   ensureBuffer();
   if (!bufCtx) {
-    // Headless fallback
     drawSkeleton(ctx, s, nowMs);
     return;
   }
@@ -720,7 +912,6 @@ export function drawArticulatedPet(ctx, s, nowMs) {
   drawSkeleton(bufCtx, s, nowMs);
   bufCtx.restore();
 
-  // Blit with crisp nearest-neighbor scaling so EVERY moving joint is authentic pixel art!
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   const dw = Math.round(BUF_W * PIXEL_SCALE);

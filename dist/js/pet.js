@@ -6,6 +6,7 @@
 
 import { CONFIG, computeLayout } from "./config.js";
 import { createPetBrain } from "./brain.js";
+import { COAT_OPTIONS, COAT_PALETTES } from "./rig.js";
 
 const PROTECTED_FROM_CONTEXT = new Set(["eat", "drink", "chase", "fetch", "carry"]);
 
@@ -35,7 +36,9 @@ export function createPetSimulation({
     const rawName = String(p?.name ?? fallbackName).trim().slice(0, CONFIG.defaults.maxNameLen);
     const affection = Math.max(0, Math.min(CONFIG.limits.maxAffection, Number(p?.affection) || 0));
     const quiet_mode = Boolean(p?.quiet_mode);
-    return { pet_type: type, name: rawName || fallbackName, affection, quiet_mode };
+    const allowedCoats = COAT_OPTIONS[type];
+    const coat = allowedCoats.includes(p?.coat) ? p.coat : allowedCoats[0];
+    return { pet_type: type, name: rawName || fallbackName, affection, quiet_mode, coat };
   }
 
   const state = {
@@ -572,6 +575,19 @@ export function createPetSimulation({
     }
     if (onProfileChange) onProfileChange({ ...state.profile });
     say(state.quietMode ? "Quiet mode on" : "Sounds on", 2400);
+  }
+
+  function cycleCoat() {
+    state.openMenu = null;
+    const list = COAT_OPTIONS[state.profile.pet_type] || COAT_OPTIONS.dog;
+    const idx = Math.max(0, list.indexOf(state.profile.coat));
+    const next = list[(idx + 1) % list.length];
+    state.profile.coat = next;
+    hop(0.6);
+    spawnSparkle(0, -96);
+    if (onProfileChange) onProfileChange({ ...state.profile });
+    say(`${COAT_PALETTES[next].label} coat!`, 2200);
+    return next;
   }
 
   function tossTreat(targetX = null) {
@@ -1232,6 +1248,7 @@ export function createPetSimulation({
     triggerZoomies,
     doStretch,
     toggleQuietMode,
+    cycleCoat,
     closeMenus,
     applyOsContext,
     getHitboxes,

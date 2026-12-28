@@ -206,4 +206,17 @@ smartSim.applyOsContext("music", "Spotify");
 assert.equal(smartSim.state.state, "copy", "Smart blend keeps mini laptop while skipping a song");
 assert.equal(smartSim.state.codingWithMusic, true);
 
-console.log("All 17 Cozy Companion smoke checks passed.");
+// 18. 24-bit coat palettes cycle cleanly per species and reset validly on switch
+const dogCoats = new Set();
+for (let i = 0; i < 4; i++) dogCoats.add(sim.cycleCoat());
+assert.equal(dogCoats.size, 4, "All 4 dog coat palettes should be reachable");
+assert.equal(sim.state.profile.coat, "golden", "Dog coat cycle wraps back to golden");
+
+sim.setProfile({ pet_type: "cat", name: "Mochi", affection: 20 });
+assert.equal(sim.state.profile.coat, "tabby", "Switching to cat defaults to tabby coat");
+const catCoats = new Set();
+for (let i = 0; i < 4; i++) catCoats.add(sim.cycleCoat());
+assert.equal(catCoats.size, 4, "All 4 cat coat palettes should be reachable");
+assert.equal(sim.state.profile.coat, "tabby", "Cat coat cycle wraps back to tabby");
+
+console.log("All 18 Cozy Companion smoke checks passed.");

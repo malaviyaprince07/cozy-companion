@@ -4,7 +4,7 @@ import { CONFIG } from "./config.js";
 import { loadAssets } from "./assets.js";
 import { createAudio } from "./audio.js";
 import { createPetSimulation } from "./pet.js";
-import { drawArticulatedPet } from "./rig.js";
+import { drawArticulatedPet, COAT_PALETTES } from "./rig.js";
 
 const tauriCore = window.__TAURI__?.core || null;
 const tauriEvent = window.__TAURI__?.event || null;
@@ -39,6 +39,7 @@ const hudAffVal = document.getElementById("hud-affection-val");
 const hudBrain = document.getElementById("hud-brain");
 const btnSleep = document.getElementById("btn-sleep");
 const btnSpecies = document.getElementById("btn-species");
+const btnCoat = document.getElementById("btn-coat");
 const btnQuickQuiet = document.getElementById("btn-quick-quiet");
 const modeBtns = [...document.querySelectorAll(".mode-btn")];
 
@@ -128,6 +129,10 @@ function updateHud() {
   hudBrain.textContent = STATE_THOUGHTS[s.state] || "Hanging out with you";
   btnSleep.textContent = s.state === "sleep" ? "Wake" : "Sleep";
   btnSpecies.textContent = s.profile.pet_type === "dog" ? "Switch to Cat" : "Switch to Dog";
+  if (btnCoat) {
+    const label = COAT_PALETTES[s.profile.coat]?.label || "Golden Honey";
+    btnCoat.textContent = `Coat: ${label.split(" ")[0]}`;
+  }
   btnQuickQuiet.textContent = s.quietMode ? "Sound: Off" : "Sound: On";
 }
 
@@ -843,6 +848,7 @@ houseMenu.addEventListener("click", (e) => {
   if (action === "ball") sim.pickToy("ball");
   else if (action === "bear") sim.pickToy("bear");
   else if (action === "bone") sim.pickToy("bone");
+  else if (action === "coat") sim.cycleCoat();
   else if (action === "quiet") sim.toggleQuietMode();
   else if (action === "replay") {
     if (tauriCore) invoke("reset_onboarding").catch(() => {});
@@ -885,7 +891,8 @@ if (previewHud) {
     else if (q === "sleep") {
       if (sim.state.state === "sleep") sim.wakeUp();
       else sim.goToSleep(true);
-    } else if (q === "quiet") sim.toggleQuietMode();
+    } else if (q === "coat") sim.cycleCoat();
+    else if (q === "quiet") sim.toggleQuietMode();
     else if (q === "switch-pet") {
       const nextType = sim.state.profile.pet_type === "dog" ? "cat" : "dog";
       const nextName = nextType === "cat" ? "Mochi" : "Buddy";

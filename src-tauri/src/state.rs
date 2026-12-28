@@ -17,6 +17,8 @@ pub struct PetProfile {
     pub affection: u32,
     #[serde(default)]
     pub quiet_mode: bool,
+    #[serde(default)]
+    pub coat: String,
 }
 
 impl Default for PetProfile {
@@ -26,6 +28,7 @@ impl Default for PetProfile {
             name: "Buddy".to_string(),
             affection: 0,
             quiet_mode: false,
+            coat: String::new(),
         }
     }
 }
