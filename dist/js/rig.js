@@ -304,8 +304,8 @@ function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, ra
 
 function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, isHappy = false) {
   const segs = species === "cat" ? 6 : 4;
-  const segLen = species === "cat" ? 8.0 : 6.4;
-  const baseR = species === "cat" ? 4.2 : 5.0;
+  const segLen = species === "cat" ? 8.2 : 6.4;
+  const baseR = species === "cat" ? 6.2 : 5.0;
   let px = baseX;
   let py = baseY;
   let ang = species === "cat" ? -2.28 : -2.35;
@@ -321,12 +321,19 @@ function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, 
     pts.push({ x: px, y: py });
   }
 
+  // Medium-high fluff plume profile: fuller in middle, gently rounded tip
+  function tailWidth(i) {
+    if (species !== "cat") return baseR - i * 0.18;
+    const u = i / Math.max(1, segs - 1);
+    return baseR * (0.88 + Math.sin(u * Math.PI) * 0.30) - u * 0.7;
+  }
+
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (let i = 0; i < pts.length - 1; i++) {
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = (baseR - i * 0.18) * 2 + 3.2;
+    ctx.lineWidth = tailWidth(i) * 2 + 3.4;
     ctx.beginPath();
     ctx.moveTo(pts[i].x, pts[i].y);
     ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
@@ -339,11 +346,24 @@ function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, 
     if (p.stripe && i % 2 === 1) col = p.stripe;
     if (p.patchA && i === 2) col = p.patchA;
     ctx.strokeStyle = col;
-    ctx.lineWidth = (baseR - i * 0.18) * 2;
+    ctx.lineWidth = tailWidth(i) * 2;
     ctx.beginPath();
     ctx.moveTo(pts[i].x, pts[i].y);
     ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
     ctx.stroke();
+  }
+  // Soft warm highlight along the fluffy cat tail spine
+  if (species === "cat") {
+    ctx.strokeStyle = p.furRim;
+    ctx.lineWidth = 2.6;
+    ctx.globalAlpha = 0.45;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x + 1.5, pts[0].y - 1.5);
+    for (let i = 1; i < pts.length - 1; i++) {
+      ctx.lineTo(pts[i].x + 1.5, pts[i].y - 1.5);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
 }
@@ -523,9 +543,9 @@ function drawSkeleton(ctx, s, nowMs) {
   const shiver = s.shiverAmp > 0.02 ? Math.sin(tSec * 46) * 2.2 * s.shiverAmp : 0;
 
   let torsoX = shiver;
-  let torsoY = (species === "cat" ? -26 : -27) - breath * 1.1;
-  let torsoRx = species === "cat" ? 23 : 24.5;
-  let torsoRy = species === "cat" ? 14.5 : 15.8 + breath * 0.4;
+  let torsoY = (species === "cat" ? -25.5 : -27) - breath * 1.1;
+  let torsoRx = species === "cat" ? 25.5 : 24.5;
+  let torsoRy = species === "cat" ? 16.8 : 15.8 + breath * 0.4;
   let torsoTilt = 0;
 
   if (isClimb) {
@@ -692,26 +712,64 @@ function drawSkeleton(ctx, s, nowMs) {
     fFR.y = -13 + Math.sin(tSec * 10) * 4.2;
   }
 
-  // 1. Far-side legs (depth shaded)
-  drawLeg2Bone(ctx, hipBackX - 2.4, hipBackY, fBL.x, fBL.y, 12.8, 12.8, -1, 4.6, p.furFar, p.furFar, p.outline);
-  drawLeg2Bone(ctx, shFrontX - 2.4, shFrontY, fFL.x, fFL.y, 12.2, 12.8, 1, 4.4, p.furFar, p.furFar, p.outline);
+  // 1. Far-side legs (depth shaded, plush thicker legs for the fluffy cat!)
+  const legFarR = species === "cat" ? 5.2 : 4.5;
+  drawLeg2Bone(ctx, hipBackX - 2.4, hipBackY, fBL.x, fBL.y, 12.8, 12.8, -1, legFarR, p.furFar, p.furFar, p.outline);
+  drawLeg2Bone(ctx, shFrontX - 2.4, shFrontY, fFL.x, fFL.y, 12.2, 12.8, 1, legFarR - 0.1, p.furFar, p.furFar, p.outline);
 
   // 2. Multi-segment swaying tail
   const tailEnergy = isScared ? 1.8 : isHappy || isClimb ? 1.55 : isPerchSleep ? 0.35 : isPerch ? (s.mood === "playful" ? 1.35 : 0.85) : isMoving ? 1.25 : 0.72;
   const tailPhase = st === "music" ? s.vibePhase : tSec * (isScared ? 12 : isFast || isClimb ? 6.5 : isPerchSleep ? 1.0 : species === "cat" ? 2.4 : 3.8);
   drawMultiSegmentTail(ctx, species, p, torsoX - torsoRx + 3.6, torsoY - 2.5, tailPhase, tailEnergy, isHappy);
 
-  // 3. Breathing torso with 4-tone 24-bit fur shading
+  // 3. Breathing torso with 4-tone 24-bit fur shading + seamless medium-high layered fluff
   ctx.save();
   ctx.translate(torsoX, torsoY);
   ctx.rotate(torsoTilt);
-  ctx.fillStyle = p.fur;
-  ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, torsoRx, torsoRy, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  if (species === "cat") {
+    const fluffPuffs = [
+      [-15.5, -2.5, 11.2, 10.6],
+      [-6.0, 5.5, 10.0, 7.6],
+      [6.5, 6.2, 10.5, 7.4],
+      [-3.5, -6.5, 9.8, 6.6],
+      [12.5, -3.0, 9.5, 9.6],
+    ];
+    // Pass 1: unified outer dark-brown outline (no internal seams!)
+    ctx.fillStyle = p.outline;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, torsoRx + 1.9, torsoRy + 1.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const [fx, fy, rx, ry] of fluffPuffs) {
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, rx + 1.8, ry + 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Pass 2: seamless solid fur fill
+    ctx.fillStyle = p.fur;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, torsoRx, torsoRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const [fx, fy, rx, ry] of fluffPuffs) {
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Lower fluffy belly scalloped cream fur
+    ctx.fillStyle = p.cream;
+    for (const [bx, by, brx, bry] of [[-4, 8.8, 7.2, 4.8], [5.5, 9.0, 8.4, 5.4], [13.5, 6.5, 7.0, 5.2]]) {
+      ctx.beginPath();
+      ctx.ellipse(bx, by, brx, bry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = p.fur;
+    ctx.strokeStyle = p.outline;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, torsoRx, torsoRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // Warm upper highlight + bright top rim
   ctx.fillStyle = p.furLight;
@@ -733,33 +791,60 @@ function drawSkeleton(ctx, s, nowMs) {
   if (p.patchA) {
     ctx.fillStyle = p.patchA;
     ctx.beginPath();
-    ctx.ellipse(-10, -4, 7.5, 6.2, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(-10, -4, 8.4, 6.8, -0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = p.patchB;
     ctx.beginPath();
-    ctx.ellipse(1, -7, 6.0, 4.8, 0.2, 0, Math.PI * 2);
+    ctx.ellipse(1.5, -7.2, 6.6, 5.2, 0.2, 0, Math.PI * 2);
     ctx.fill();
   } else if (p.stripe) {
     ctx.fillStyle = p.stripe;
     for (const sx of [-12, -4.5, 3.5]) {
       ctx.beginPath();
-      ctx.ellipse(sx, -5, 2.4, 6.4, 0.14, 0, Math.PI * 2);
+      ctx.ellipse(sx, -5, 2.5, 6.8, 0.14, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   ctx.restore();
 
-  // 4. Near-side legs + seamless fur joint caps
+  // 4. Near-side legs + seamless plush fur joint caps
   const pawCol = species === "dog" || s.profile?.coat === "tuxedo" ? p.cream : p.fur;
-  drawLeg2Bone(ctx, hipBackX + 1.8, hipBackY, fBR.x, fBR.y, 12.8, 12.8, -1, 5.1, p.fur, pawCol, p.outline);
-  drawLeg2Bone(ctx, shFrontX + 1.8, shFrontY, fFR.x, fFR.y, 12.8, 13.4, 1, 4.9, p.fur, pawCol, p.outline);
+  const legNearR = species === "cat" ? 5.8 : 5.0;
+  drawLeg2Bone(ctx, hipBackX + 1.8, hipBackY, fBR.x, fBR.y, 12.8, 12.8, -1, legNearR, p.fur, pawCol, p.outline);
+  drawLeg2Bone(ctx, shFrontX + 1.8, shFrontY, fFR.x, fFR.y, 12.8, 13.4, 1, legNearR - 0.2, p.fur, pawCol, p.outline);
   ctx.fillStyle = p.fur;
   ctx.beginPath();
-  ctx.ellipse(hipBackX + 1.8, hipBackY - 0.6, 7.6, 6.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(hipBackX + 1.8, hipBackY - 0.6, species === "cat" ? 9.4 : 7.6, species === "cat" ? 7.8 : 6.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(shFrontX + 1.8, shFrontY - 0.6, 7.0, 5.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(shFrontX + 1.8, shFrontY - 0.6, species === "cat" ? 8.6 : 7.0, species === "cat" ? 7.2 : 5.8, 0, 0, Math.PI * 2);
   ctx.fill();
+
+  // 4b. Cozy plush cream chest ruff (layered neck fluff for the cat!)
+  if (species === "cat") {
+    const rx = torsoX + 17.5;
+    const ry = torsoY - 3.5;
+    const ruffPuffs = [
+      [rx - 3, ry + 1.5, 7.6, 6.2],
+      [rx + 4.5, ry + 3.2, 7.4, 6.0],
+      [rx + 9.2, ry - 0.5, 6.6, 5.4],
+      [rx + 1.8, ry + 6.8, 6.2, 4.6],
+    ];
+    ctx.save();
+    ctx.fillStyle = p.outline;
+    for (const [cx, cy, a, b] of ruffPuffs) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, a + 1.6, b + 1.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = p.cream;
+    for (const [cx, cy, a, b] of ruffPuffs) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, a, b, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
   // 5. Collar + swaying golden bell
   const colX = torsoX + 16.5;
@@ -830,14 +915,43 @@ function drawSkeleton(ctx, s, nowMs) {
     ctx.restore();
   }
 
-  // Main head skull + 4-tone highlight
-  ctx.fillStyle = p.fur;
-  ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 21.5, 17.8, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  // Main head skull + 4-tone highlight (seamless chubby fluffy cheeks for the cat!)
+  if (species === "cat") {
+    const cheekTufts = [
+      [-18.8, 4.5, 7.6, 6.2],
+      [-16.2, 9.2, 6.6, 5.2],
+      [18.2, 5.5, 6.8, 5.6],
+      [-1.0, -17.2, 5.2, 3.6],
+    ];
+    // Pass 1: unified outer outline
+    ctx.fillStyle = p.outline;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 23.0 + 1.9, 18.8 + 1.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const [cx, cy, rx, ry] of cheekTufts) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 1.6, ry + 1.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Pass 2: seamless solid fur fill (zero internal rings!)
+    ctx.fillStyle = p.fur;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 23.0, 18.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const [cx, cy, rx, ry] of cheekTufts) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = p.fur;
+    ctx.strokeStyle = p.outline;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 21.5, 17.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 
   ctx.fillStyle = p.furLight;
   ctx.beginPath();
@@ -857,7 +971,7 @@ function drawSkeleton(ctx, s, nowMs) {
     // Calico cute asymmetric brow patch
     ctx.fillStyle = p.patchA;
     ctx.beginPath();
-    ctx.ellipse(-7, -7, 7.2, 5.8, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(-7, -7, 7.6, 6.2, -0.25, 0, Math.PI * 2);
     ctx.fill();
   } else if (p.stripe) {
     ctx.fillStyle = p.stripe;
@@ -871,11 +985,11 @@ function drawSkeleton(ctx, s, nowMs) {
   ctx.strokeStyle = p.outline;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.ellipse(12.2, 5.6, species === "dog" ? 10.4 : 7.8, species === "dog" ? 7.6 : 5.8, 0.08, 0, Math.PI * 2);
+  ctx.ellipse(12.2, 5.6, species === "dog" ? 10.4 : 8.2, species === "dog" ? 7.6 : 6.0, 0.08, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Near ear (bouncy!)
+  // Near ear (bouncy + plush inner ear floof for cat!)
   if (species === "dog") {
     ctx.save();
     ctx.translate(-11.5, -3);
@@ -894,24 +1008,29 @@ function drawSkeleton(ctx, s, nowMs) {
     ctx.restore();
   } else {
     ctx.save();
-    ctx.translate(-9.2, -13.5);
+    ctx.translate(-9.4, -13.8);
     ctx.rotate(-0.20 + earBounce);
     ctx.fillStyle = p.patchA || p.fur;
     ctx.strokeStyle = p.outline;
     ctx.lineWidth = 1.8;
+    ctx.lineJoin = "round";
     ctx.beginPath();
-    ctx.moveTo(-8, 5.5);
-    ctx.lineTo(-1.2, -15.4);
-    ctx.lineTo(8, 4.2);
+    ctx.moveTo(-8.8, 5.8);
+    ctx.quadraticCurveTo(-1.2, -17.2, 8.4, 4.4);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = p.earInner;
     ctx.beginPath();
-    ctx.moveTo(-4.8, 3.4);
-    ctx.lineTo(-0.6, -9.8);
-    ctx.lineTo(4.8, 2.6);
+    ctx.moveTo(-5.0, 3.6);
+    ctx.quadraticCurveTo(-0.6, -10.8, 4.8, 2.8);
     ctx.closePath();
+    ctx.fill();
+    // Cute soft cream inner-ear floof tufts
+    ctx.fillStyle = p.cream;
+    ctx.beginPath();
+    ctx.ellipse(-2.0, 2.2, 2.8, 1.8, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(0.6, 1.0, 2.2, 1.5, -0.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
