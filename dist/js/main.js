@@ -493,13 +493,13 @@ function render(nowMs = performance.now()) {
 
   drawCozyRoomBackdrop(floorY, nowMs);
 
-  // Warm radial lamp pool when ON
-  if (s.lampOn) {
+  // Warm radial lamp pool fades smoothly ON/OFF
+  if (s.lampGlowAlpha > 0.01) {
     const lx = lamp.x + lamp.w * 0.5;
     const ly = lamp.y + 34;
     const lGrad = ctx.createRadialGradient(lx, ly, 12, lx, ly + 40, 210);
-    lGrad.addColorStop(0, "rgba(255, 224, 134, 0.34)");
-    lGrad.addColorStop(0.55, "rgba(255, 200, 110, 0.12)");
+    lGrad.addColorStop(0, `rgba(255, 224, 134, ${0.34 * s.lampGlowAlpha})`);
+    lGrad.addColorStop(0.55, `rgba(255, 200, 110, ${0.12 * s.lampGlowAlpha})`);
     lGrad.addColorStop(1, "rgba(255, 200, 110, 0)");
     ctx.fillStyle = lGrad;
     ctx.beginPath();
@@ -507,9 +507,9 @@ function render(nowMs = performance.now()) {
     ctx.fill();
   }
 
-  // Pulsing warm glow behind sleeping house
-  if (s.state === "sleep") {
-    const pulse = 0.28 + 0.1 * Math.sin(nowMs * 0.003);
+  // Pulsing warm glow behind sleeping house fades smoothly IN/OUT
+  if (s.sleepGlowAlpha > 0.01) {
+    const pulse = (0.28 + 0.1 * Math.sin(nowMs * 0.003)) * s.sleepGlowAlpha;
     const gx = house.x + house.w * 0.76;
     const gy = house.y + house.h * 0.72;
     const grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, 115);
@@ -569,8 +569,8 @@ function render(nowMs = performance.now()) {
   const lampImg = s.lampOn ? assets.lampOn : assets.lampOff;
   if (lampImg) ctx.drawImage(lampImg, lamp.x, lamp.y);
 
-  // Pet Sprite
-  if (s.state !== "sleep" && assets.pets) {
+  // Pet Sprite (fades smoothly into/out of the glowing house doorway!)
+  if (s.petAlpha > 0.02 && assets.pets) {
     const cell = CONFIG.sprite.cell;
     const row = CONFIG.sprite.rows[s.profile.pet_type] ?? 0;
     const col = selectPetFrameCol(s);
@@ -580,18 +580,29 @@ function render(nowMs = performance.now()) {
     const isWalking =
       s.state === "walk" || s.state === "chase" || s.state === "fetch" || s.state === "carry";
     const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * -6 : 0;
-    const vibeBob = s.state === "music" ? Math.abs(Math.sin(s.vibePhase)) * -8 : 0;
-    const drawYBase = s.state === "couch" ? s.y - 38 : s.y;
-    const drawSize = s.state === "couch" ? 132 : 154;
+    const vibeBob = s.vibeAmp > 0.01 ? Math.abs(Math.sin(s.vibePhase)) * -8 * s.vibeAmp : 0;
+    const drawYBase = s.y + s.seatOffsetY;
+    const drawSize = s.visualSize;
+    // Smooth horizontal pivot without collapsing to 0 width mid-turn
+    const safeFacing =
+      Math.abs(s.visualFacing) < 0.14 ? Math.sign(s.visualFacing || s.facing) * 0.14 : s.visualFacing;
 
-    if (s.state !== "couch") {
-      drawGroundShadow(s.x, floorY + 2, 46 * s.shadowScale, 9 * s.shadowScale, 0.28 * s.shadowScale);
+    const shadowFade = Math.max(0, 1 + s.seatOffsetY / 38) * s.petAlpha;
+    if (shadowFade > 0.02) {
+      drawGroundShadow(
+        s.x,
+        floorY + 2,
+        46 * s.shadowScale,
+        9 * s.shadowScale,
+        0.28 * s.shadowScale * shadowFade
+      );
     }
 
     ctx.save();
+    ctx.globalAlpha = s.petAlpha;
     ctx.translate(Math.round(s.x), Math.round(drawYBase + walkBob + vibeBob));
     ctx.rotate(s.tilt);
-    ctx.scale(s.facing * -1 * s.scaleX * breathScaleX, s.scaleY * breathScaleY);
+    ctx.scale(safeFacing * -1 * s.scaleX * breathScaleX, s.scaleY * breathScaleY);
     ctx.drawImage(
       assets.pets,
       col * cell,
@@ -615,9 +626,12 @@ function render(nowMs = performance.now()) {
       drawKnockRipples(s.x + s.facing * 44, drawYBase - 54, nowMs);
     }
 
-    // Clean pill name tag sitting gently BELOW the paws/shadow (never covering Buddy's cute fur!)
-    if (s.state !== "couch") {
+    // Clean pill name tag fades smoothly when entering couch or house
+    if (shadowFade > 0.05) {
+      ctx.save();
+      ctx.globalAlpha = shadowFade;
       drawNamePill(s.x, floorY + 14, s.profile.name);
+      ctx.restore();
     }
 
     if (s.bubble) {

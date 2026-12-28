@@ -47,12 +47,19 @@ export function createPetSimulation({
     vx: 0,
     vy: 0,
     facing: 1,              // 1 = right, -1 = left
+    visualFacing: 1,        // smoothly interpolated turn-around flip
     scaleX: 1,              // squash-and-stretch spring X
     scaleY: 1,              // squash-and-stretch spring Y
     scaleVx: 0,
     scaleVy: 0,
     tilt: 0,                // smooth interpolated body tilt (radians)
     shadowScale: 1,         // ground shadow shrinks naturally during hops
+    petAlpha: 1,            // fades smoothly when entering/exiting house
+    seatOffsetY: 0,         // smoothly settles onto couch cushion (-38) vs floor (0)
+    visualSize: 154,        // smoothly scales between floor (154) and couch (132)
+    lampGlowAlpha: 0,       // smooth warm lamp light pool fade
+    sleepGlowAlpha: 0,      // smooth doorway lantern glow fade
+    vibeAmp: 0,             // smooth ramp in/out of music bounce
     targetX: null,
     onArrive: null,
     moveSpeedOverride: null,
@@ -995,10 +1002,28 @@ export function createPetSimulation({
       }
     }
 
-    // Smooth exponential tilt lerp so transitions never snap!
-    state.tilt += (targetTilt - state.tilt) * Math.min(1, dt * 12);
-
     updateLamp();
+
+    // Smooth exponential transitions for butter-smooth animations (never snap!)
+    const fFast = Math.min(1, dt * 14);
+    const fMed = Math.min(1, dt * 8);
+    const fSoft = Math.min(1, dt * 5);
+
+    state.tilt += (targetTilt - state.tilt) * Math.min(1, dt * 12);
+    state.visualFacing += (state.facing - state.visualFacing) * fFast;
+    // Avoid zero-width collapse mid-flip while still feeling like a smooth pivot
+    const targetAlpha = state.state === "sleep" ? 0 : 1;
+    state.petAlpha += (targetAlpha - state.petAlpha) * fMed;
+    const targetSeatY = state.state === "couch" ? -38 : 0;
+    state.seatOffsetY += (targetSeatY - state.seatOffsetY) * fMed;
+    const targetSize = state.state === "couch" ? 132 : 154;
+    state.visualSize += (targetSize - state.visualSize) * fMed;
+    const targetLamp = state.lampOn ? 1 : 0;
+    state.lampGlowAlpha += (targetLamp - state.lampGlowAlpha) * fSoft;
+    const targetSleep = state.state === "sleep" ? 1 : 0;
+    state.sleepGlowAlpha += (targetSleep - state.sleepGlowAlpha) * fSoft;
+    const targetVibe = state.state === "music" ? 1 : 0;
+    state.vibeAmp += (targetVibe - state.vibeAmp) * fMed;
   }
 
   function getHitboxes() {
