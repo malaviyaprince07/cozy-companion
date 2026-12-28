@@ -139,7 +139,7 @@ def make_cat_fallback_variants(cat_idle: Image.Image, cat_walk: Image.Image, dog
     watch.alpha_composite(cat_idle, (0, 0))
     # Crop popcorn bucket region (bottom-right quadrant) from the generated dog watch sprite
     dw, dh = dog_watch_raw.size
-    bucket_crop = dog_watch_raw.crop((int(dw * 0.71), int(dh * 0.62), dw, dh))
+    bucket_crop = dog_watch_raw.crop((int(dw * 0.77), int(dh * 0.62), dw, dh))
     bb = bucket_crop.getbbox()
     if bb:
         bucket_crop = bucket_crop.crop(bb)
