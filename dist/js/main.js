@@ -563,6 +563,30 @@ function render(nowMs = performance.now()) {
     drawSpeechBubble(house.x + house.w * 0.5, house.y - 6, s.bubble, s.bubbleAgeMs, s.bubbleTimerMs);
   }
 
+  // Tossed treat snack
+  if (s.treat) {
+    ctx.save();
+    ctx.fillStyle = "#8a5228";
+    ctx.strokeStyle = "#301c14";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(Math.round(s.treat.x), Math.round(s.treat.y), 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#f2c680";
+    ctx.fillRect(Math.round(s.treat.x - 2), Math.round(s.treat.y - 3), 3, 2);
+    ctx.restore();
+  }
+
+  // Soft paw dust puffs on hops & zoomies
+  for (const d of s.dust) {
+    const alpha = Math.max(0, 0.45 * (1 - d.life / d.maxLife));
+    ctx.fillStyle = `rgba(244, 224, 192, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(Math.round(d.x), Math.round(d.y), d.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // Thrown toy (with spin!) or toy attached to cursor
   if (s.thrownToy) {
     drawToySprite(s.thrownToy.kind, s.thrownToy.x, s.thrownToy.y, 34, s.thrownToy.rot || 0);
@@ -626,7 +650,8 @@ canvas.addEventListener("pointermove", (e) => {
     hoverTip = { text: "Click anywhere to throw!", x, y };
   } else if (sim.state.state !== "sleep" && rectHit(x, y, petBox)) {
     canvas.style.cursor = "pointer";
-    hoverTip = { text: `Pet ${sim.state.profile.name}`, x, y };
+    hoverTip = { text: `Pet ${sim.state.profile.name} (double-click: belly rub!)`, x, y };
+    if (e.buttons === 1) sim.rubPet();
   } else if (rectHit(x, y, waterBowl)) {
     canvas.style.cursor = "pointer";
     hoverTip = { text: "Give fresh water", x, y };
@@ -642,6 +667,22 @@ canvas.addEventListener("pointermove", (e) => {
   } else {
     canvas.style.cursor = "default";
     hoverTip = null;
+    // Gentle real-animal curiosity: glance toward nearby cursor when idle
+    if (sim.state.state === "idle") {
+      const dx = x - sim.state.x;
+      if (Math.abs(dx) > 40 && Math.abs(dx) < 280) {
+        sim.state.facing = Math.sign(dx);
+      }
+    }
+  }
+});
+
+canvas.addEventListener("dblclick", (e) => {
+  if (!sim || sim.state.state === "sleep") return;
+  if (rectHit(e.clientX, e.clientY, getPetBox())) {
+    sim.bellyRub();
+    positionMenus();
+    updateHud();
   }
 });
 
@@ -730,8 +771,11 @@ if (previewHud) {
 
     if (q === "pet") sim.clickPet();
     else if (q === "feed") sim.dropPedigree();
+    else if (q === "treat") sim.tossTreat();
     else if (q === "water") sim.clickWaterBowl();
     else if (q === "bone") sim.pickToy("bone");
+    else if (q === "zoomies") sim.triggerZoomies();
+    else if (q === "stretch") sim.doStretch();
     else if (q === "couch") sim.clickCouch();
     else if (q === "sleep") {
       if (sim.state.state === "sleep") sim.wakeUp();
@@ -809,6 +853,18 @@ async function boot() {
     audio,
     onProfileChange: (p) => invoke("save_profile", { profile: p }).catch(() => {}),
   });
+
+  // Load the Python-trained Contextual Bandit Q-table into the live pet brain
+  try {
+    const res = await fetch("assets/brain_memory.json");
+    if (res.ok) {
+      const mem = await res.json();
+      sim.brain.loadMemory(mem);
+    }
+  } catch {
+    // Runs smoothly with pure Utility AI if memory file is absent
+  }
+
   window.__COZY_DEBUG__ = () =>
     sim.brain.explain(sim.state.contextMode, sim.state.quietMode, true);
 

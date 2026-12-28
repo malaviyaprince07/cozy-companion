@@ -105,9 +105,12 @@ export function createPetSimulation({
     kibbleDropTimerMs: 0,
     hearts: [],
     sparkles: [],
+    dust: [], // { x, y, vx, vy, life, maxLife, r }
     zzz: [],
+    treat: null, // { x, y, vy, settled }
     zzzSpawnTimerMs: 0,
     eatBiteTimerMs: 0,
+    pawDustTimerMs: 0,
     lastKnockBeat: 0,
   };
 
@@ -167,12 +170,28 @@ export function createPetSimulation({
     });
   }
 
+  function spawnDust(ox = 0, count = 2) {
+    for (let i = 0; i < count; i++) {
+      if (state.dust.length >= 16) state.dust.shift();
+      state.dust.push({
+        x: state.x + ox + (rng() - 0.5) * 18,
+        y: state.layout.floorY - 2,
+        vx: (rng() - 0.5) * 42 - state.facing * 18,
+        vy: -14 - rng() * 18,
+        life: 0,
+        maxLife: 420 + rng() * 200,
+        r: 4 + rng() * 4,
+      });
+    }
+  }
+
   function hop(power = 1) {
     const temp = brain.getTemperament();
     if (state.y >= state.layout.floorY + CONFIG.physics.petGroundYOffset - 2) {
       state.vy = CONFIG.physics.jumpImpulse * temp.hopMul * power;
       // Playful anticipation stretch upward on takeoff
       triggerSquash(0.86, 1.16);
+      spawnDust(0, 2);
     }
   }
 
@@ -487,6 +506,90 @@ export function createPetSimulation({
     say(state.quietMode ? "Quiet mode on" : "Sounds on", 2400);
   }
 
+  function tossTreat(targetX = null) {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    const minX = state.layout.foodBowl.x + 20;
+    const maxX = state.layout.couch.x - 40;
+    const tx =
+      typeof targetX === "number"
+        ? Math.max(80, Math.min(state.layout.width - 80, targetX))
+        : minX + rng() * Math.max(60, maxX - minX);
+    state.treat = {
+      x: tx,
+      y: state.layout.floorY - 120,
+      vy: -60,
+      settled: false,
+    };
+    sfx.pop();
+    walkTo(tx, () => {
+      state.treat = null;
+      triggerSquash(1.12, 0.88);
+      spawnSparkle(0, -76);
+      spawnHeart(0, -110);
+      sfx.happyChirp(state.profile.pet_type);
+      setState("happy", 1600);
+      say("Ooh, yummy treat!");
+      brain.notifyInteraction("feed");
+    }, CONFIG.physics.runSpeed * 0.72);
+  }
+
+  function triggerZoomies() {
+    state.openMenu = null;
+    if (state.state === "sleep") wakeUp();
+    const minFreeX = state.layout.foodBowl.x + state.layout.foodBowl.w + 46;
+    const maxFreeX = state.layout.couch.x - 56;
+    const farX = state.x < (minFreeX + maxFreeX) * 0.5 ? maxFreeX - 18 : minFreeX + 18;
+    const temp = brain.getTemperament();
+    state.isZooming = true;
+    hop(0.75);
+    say(state.profile.pet_type === "cat" ? "Zoomies!" : "Wheee!");
+    walkTo(
+      farX,
+      () => {
+        state.isZooming = false;
+        triggerSquash(1.16, 0.86);
+        spawnDust(0, 4);
+        spawnSparkle(0, -94);
+        setState("happy", 1200);
+      },
+      CONFIG.physics.runSpeed * temp.runSpeedMul * 1.15
+    );
+  }
+
+  function doStretch() {
+    state.openMenu = null;
+    if (state.state === "sleep") return;
+    triggerSquash(1.22, 0.78);
+    spawnSparkle(0, -86);
+    setState("happy", 1100);
+    say(state.profile.pet_type === "cat" ? "Biiig stretch..." : "Nice stretch!", 2200);
+  }
+
+  function bellyRub() {
+    state.openMenu = null;
+    if (state.state === "sleep") return;
+    hop(0.95);
+    triggerSquash(1.12, 0.9);
+    sfx.happyChirp(state.profile.pet_type);
+    for (let i = 0; i < 4; i++) spawnHeart((i - 1.5) * 14, -108 - i * 4);
+    for (let i = 0; i < 5; i++) spawnSparkle((i - 2) * 12, -88);
+    setState("happy", 2200);
+    say(state.profile.pet_type === "cat" ? "Purrrrr... bliss!" : "Best belly rub ever!");
+    brain.notifyInteraction("pet");
+  }
+
+  let lastRubMs = 0;
+  function rubPet() {
+    if (state.state === "sleep" || state.heldToy) return;
+    const t = now();
+    if (t - lastRubMs < 240) return;
+    lastRubMs = t;
+    spawnSparkle((rng() - 0.5) * 28, -98);
+    triggerSquash(1.04, 0.96);
+    if (rng() < 0.35) spawnHeart(0, -116);
+  }
+
   function closeMenus() {
     state.openMenu = null;
   }
@@ -668,6 +771,40 @@ export function createPetSimulation({
       z.y += z.vy * dt;
       z.x += Math.sin(z.life * 0.0038) * 16 * dt;
       if (z.life >= z.maxLife) state.zzz.splice(i, 1);
+    }
+
+    // Dust particles (paw puffs on hops & zoomies!)
+    for (let i = state.dust.length - 1; i >= 0; i--) {
+      const p = state.dust[i];
+      p.life += dtMs;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.r += 7 * dt;
+      if (p.life >= p.maxLife) state.dust.splice(i, 1);
+    }
+
+    // Bouncing tossed treat
+    if (state.treat && !state.treat.settled) {
+      state.treat.vy += CONFIG.physics.gravity * dt;
+      state.treat.y += state.treat.vy * dt;
+      if (state.treat.y >= state.layout.floorY - 6) {
+        state.treat.y = state.layout.floorY - 6;
+        if (Math.abs(state.treat.vy) > 90) {
+          state.treat.vy = -state.treat.vy * 0.42;
+        } else {
+          state.treat.vy = 0;
+          state.treat.settled = true;
+        }
+      }
+    }
+
+    // Running zoomies paw-dust trail
+    if (state.isZooming && state.state === "walk") {
+      state.pawDustTimerMs -= dtMs;
+      if (state.pawDustTimerMs <= 0) {
+        state.pawDustTimerMs = 120;
+        spawnDust(-state.facing * 20, 1);
+      }
     }
 
     // State machine with smooth easing & velocity damping
@@ -860,7 +997,12 @@ export function createPetSimulation({
     goToSleep,
     wakeUp,
     clickPet,
+    bellyRub,
+    rubPet,
     clickCouch,
+    tossTreat,
+    triggerZoomies,
+    doStretch,
     toggleQuietMode,
     closeMenus,
     applyOsContext,

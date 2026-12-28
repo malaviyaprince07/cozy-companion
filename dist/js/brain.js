@@ -256,11 +256,33 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
     return candidates;
   }
 
+  // Learned Q-table synced from Python brain_py/train_eval.py (dist/assets/brain_memory.json)
+  let qTable = {};
+
+  function loadMemory(data) {
+    if (!data || typeof data !== "object") return false;
+    if (data.q_table && typeof data.q_table === "object") {
+      qTable = data.q_table;
+      return true;
+    }
+    return false;
+  }
+
+  function getQBonus(contextMode, action) {
+    const key = `${contextMode}:${memory.mood}`;
+    const val = qTable[key]?.[action];
+    return typeof val === "number" ? val * 0.72 : 0;
+  }
+
   /** Choose the next organic behavior (never a rigid loop!). */
   function decide({ contextMode = "idle", quietMode = false, canKnock = false } = {}) {
-    const scored = scoreCandidates(contextMode, quietMode, canKnock);
-    // Temperature 0.26 balances personality consistency with natural spontaneity
-    const picked = softmaxPick(scored, 0.26, rng);
+    const scored = scoreCandidates(contextMode, quietMode, canKnock).map((item) => {
+      const qBonus = getQBonus(contextMode, item.action);
+      return { ...item, score: item.score + qBonus };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    // Temperature 0.24 balances personality consistency with natural spontaneity
+    const picked = softmaxPick(scored, 0.24, rng);
     const cooldown =
       picked.action === "zoomies"
         ? 45_000
@@ -292,6 +314,7 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
     return {
       species: activeSpecies,
       mood: memory.mood,
+      loadedPythonContexts: Object.keys(qTable).length,
       drives: Object.fromEntries(
         Object.entries(drives).map(([k, v]) => [k, Number(v.toFixed(2))])
       ),
@@ -306,6 +329,7 @@ export function createPetBrain({ species = "dog", rng = Math.random } = {}) {
   return {
     drives,
     memory,
+    loadMemory,
     getTemperament,
     setSpecies,
     updateDrives,

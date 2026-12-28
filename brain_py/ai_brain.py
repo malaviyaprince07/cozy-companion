@@ -111,6 +111,7 @@ class PetDrives:
     playfulness: float = 0.56
     curiosity: float = 0.52
     social: float = 0.62
+    novelty: float = 0.70  # drives seeking fresh actions instead of repeating loops
 
     def as_dict(self) -> dict[str, float]:
         return {
@@ -120,7 +121,21 @@ class PetDrives:
             "playfulness": round(self.playfulness, 3),
             "curiosity": round(self.curiosity, 3),
             "social": round(self.social, 3),
+            "novelty": round(self.novelty, 3),
         }
+
+
+def day_period_from_hour(hour: int | None) -> str:
+    """Map hour (0-23) to a gentle circadian period."""
+    if hour is None:
+        return "afternoon"
+    if 6 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 18:
+        return "afternoon"
+    if 18 <= hour < 22:
+        return "evening"
+    return "night"
 
 
 @dataclass
@@ -128,8 +143,8 @@ class PetBrain:
     species: str = "dog"
     alpha: float = 0.22       # learning rate for Q-value updates
     epsilon: float = 0.14     # exploration probability (decays gently as it learns)
-    q_weight: float = 0.65    # how strongly learned preferences shape Utility AI
-    temperature: float = 0.26
+    q_weight: float = 0.72    # how strongly learned preferences shape Utility AI
+    temperature: float = 0.24
     seed: int | None = None
     drives: PetDrives = field(default_factory=PetDrives)
     recent: list[str] = field(default_factory=list)
@@ -141,14 +156,26 @@ class PetBrain:
     total_decisions: int = 0
     total_rewards: float = 0.0
     mood: str = "content"
+    hour: int | None = None
+    personality: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.species = "cat" if self.species == "cat" else "dog"
         self.rng = random.Random(self.seed)
+        if not self.personality:
+            self.personality = {
+                "curiosity": round(0.92 + self.rng.random() * 0.22, 3),
+                "cuddle": round(0.92 + self.rng.random() * 0.22, 3),
+                "play": round(0.92 + self.rng.random() * 0.22, 3),
+            }
 
     @property
     def temperament(self) -> Temperament:
         return TEMPERAMENTS[self.species]
+
+    @property
+    def day_period(self) -> str:
+        return day_period_from_hour(self.hour)
 
     def set_species(self, species: str) -> None:
         self.species = "cat" if species == "cat" else "dog"
@@ -296,13 +323,23 @@ class PetBrain:
         t = self.temperament
         s_key = self.context_key(context_mode)
 
+        p_cur = self.personality.get("curiosity", 1.0)
+        p_cud = self.personality.get("cuddle", 1.0)
+        p_ply = self.personality.get("play", 1.0)
+        period = self.day_period
+
+        # Gentle circadian rhythm (morning lively, evening cozy, night quiet)
+        night_calm = 1.35 if period in ("evening", "night") else 1.0
+        morning_pep = 1.24 if period == "morning" else (0.78 if period == "night" else 1.0)
+
         raw = [
-            ("rest_idle", (0.42 + (1.0 - d.energy) * 0.25) * t.autonomy_weight - self.recency_penalty("rest_idle") * 0.6),
-            ("stroll", (0.36 + d.curiosity * 0.46) * (0.9 + 0.1 * t.walk_speed_mul) - self.recency_penalty("stroll")),
-            ("look_around", (0.28 + d.curiosity * 0.50) * t.curiosity_weight - self.recency_penalty("look_around")),
-            ("visit_couch", (0.16 + (1.0 - d.energy) * 0.58) * t.cozy_rest_weight - self.recency_penalty("visit_couch")),
-            ("playful_hop", (d.playfulness * 0.62 + d.energy * 0.25) * t.play_weight - self.recency_penalty("playful_hop")),
-            ("zoomies", ((0.52 + t.zoomie_chance) if (d.playfulness > 0.62 and d.energy > 0.55) else 0.05) * t.play_weight - self.recency_penalty("zoomies") * 1.4),
+            ("rest_idle", (0.42 + (1.0 - d.energy) * 0.25) * t.autonomy_weight * night_calm - self.recency_penalty("rest_idle") * 0.6),
+            ("stroll", (0.36 + d.curiosity * 0.46) * p_cur * (0.9 + 0.1 * t.walk_speed_mul) - self.recency_penalty("stroll")),
+            ("look_around", (0.28 + d.curiosity * 0.50) * t.curiosity_weight * p_cur - self.recency_penalty("look_around")),
+            ("stretch", (0.30 + d.novelty * 0.34) * t.cozy_rest_weight - self.recency_penalty("stretch")),
+            ("visit_couch", (0.16 + (1.0 - d.energy) * 0.58) * t.cozy_rest_weight * p_cud * night_calm - self.recency_penalty("visit_couch")),
+            ("playful_hop", (d.playfulness * 0.62 + d.energy * 0.25) * t.play_weight * p_ply * morning_pep - self.recency_penalty("playful_hop")),
+            ("zoomies", ((0.52 + t.zoomie_chance) if (d.playfulness > 0.62 and d.energy > 0.55) else 0.05) * t.play_weight * p_ply * morning_pep - self.recency_penalty("zoomies") * 1.4),
             ("sniff_bowl", max(d.hunger, d.thirst) * 0.68 - self.recency_penalty("sniff_bowl")),
         ]
 
