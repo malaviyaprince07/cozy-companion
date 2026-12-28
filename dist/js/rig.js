@@ -1,65 +1,87 @@
 /**
- * Cozy Companion Live 30 fps Multi-Joint Skeletal Rig (Pure Canvas 2D, Zero Dependencies).
+ * Cozy Companion Live 30 fps Cozy Pixel-Art Rig (Pure Canvas 2D, Zero Dependencies).
  *
- * Draws both Golden Pup ("dog") and Tabby Cat ("cat") as genuinely articulated, living characters:
- *  - 4 independent 2-bone legs (FL, FR, BL, BR) stepping along real parabolic foot arcs
- *  - Far-side vs near-side depth shading
- *  - Multi-segment swaying tail reacting to mood, walk speed & music beat
- *  - Breathing torso with chest fluff, collar & swaying golden bell
- *  - Nodding head, springy ears (floppy dog / pointed cat), blinking eyelids & cursor-tracking pupils
- *  - State-specific live limb acting: typing on mini laptop, knocking glass, dipping to eat/drink,
- *    eating popcorn on the couch, belly flop, tail chase, morning stretch-bow, and boop!
+ * Renders a real articulated multi-joint skeleton onto a crisp low-res offscreen pixel
+ * buffer (104x88) and blits it with nearest-neighbor scaling onto the main overlay.
+ * Result: 100% authentic, consistent-pixel-size hi-bit pixel art whose 4 legs, tail,
+ * ears, eyes, mouth, and acting paws ALL move fluidly at 30 fps!
+ *
+ * Species-authentic behaviors:
+ *  - Golden Pup (dog): eager bouncy trot, wagging cream-tipped tail, floppy bouncing ears,
+ *    happy panting tongue, soft eyebrow expressions, loyal cursor tracking.
+ *  - Tabby Cat (cat): graceful low prowl, slow hypnotic striped tail sway, forehead M-stripes,
+ *    happy paw-kneading ("making biscuits"), calm slow-blink, delicate whiskers.
  *
  * Local rig coordinates:
- *   Origin (0, 0) = center of feet on the ground line.
- *   Character naturally faces RIGHT (+X). Caller flips X when facing left.
+ *   Origin (0, 0) = center of feet on the floor line.
+ *   Character faces RIGHT (+X). Caller flips X when facing left.
  */
+
+const BUF_W = 112;
+const BUF_H = 92;
+const FOOT_X = 56;
+const FOOT_Y = 84;
+const PIXEL_SCALE = 1.65; // ~185x152 logical screen footprint at crisp pixel density
+
+let bufCanvas = null;
+let bufCtx = null;
+
+function ensureBuffer() {
+  if (bufCanvas) return;
+  if (typeof document === "undefined") return;
+  bufCanvas = document.createElement("canvas");
+  bufCanvas.width = BUF_W;
+  bufCanvas.height = BUF_H;
+  bufCtx = bufCanvas.getContext("2d");
+  bufCtx.imageSmoothingEnabled = false;
+}
 
 const PALETTES = {
   dog: {
-    outline: "#301b12",
-    fur: "#e6b462",
-    furLight: "#f6d48a",
-    furDark: "#c68d3e",
-    furFar: "#b67e34",
-    cream: "#fff3da",
-    ear: "#b87a40",
-    earDark: "#8c5628",
-    earInner: "#d49a64",
-    nose: "#3a2218",
-    blush: "rgba(244, 146, 142, 0.45)",
-    tongue: "#ee6e7e",
-    collar: "#d94e4a",
-    bell: "#ffd45e",
+    outline: "#321d14",
+    fur: "#e6b35e",
+    furLight: "#f7d894",
+    furDark: "#c28638",
+    furFar: "#b0742c",
+    cream: "#fff4de",
+    ear: "#b8783c",
+    earDark: "#875022",
+    nose: "#382016",
+    blush: "rgba(244, 144, 142, 0.50)",
+    tongue: "#ef6c7e",
+    collar: "#d94d48",
+    bell: "#ffd55c",
     stripe: null,
-    eyeIris: "#563220",
+    eyeIris: "#5c3420",
+    brow: "#b47430",
   },
   cat: {
-    outline: "#301b12",
-    fur: "#eb9446",
-    furLight: "#f9ba76",
-    furDark: "#c86f28",
-    furFar: "#b36020",
-    cream: "#fff4e0",
-    ear: "#eb9446",
-    earDark: "#c86f28",
-    earInner: "#f4a8b0",
-    nose: "#e07e86",
-    blush: "rgba(244, 138, 146, 0.42)",
-    tongue: "#ee7a86",
-    collar: "#4a96d6",
-    bell: "#ffd45e",
-    stripe: "#b3581e",
-    eyeIris: "#98a842",
+    outline: "#321d14",
+    fur: "#ee9544",
+    furLight: "#fbbd78",
+    furDark: "#c86c26",
+    furFar: "#ae591a",
+    cream: "#fff5e2",
+    ear: "#ee9544",
+    earDark: "#c26822",
+    earInner: "#f5a8b0",
+    nose: "#e07c86",
+    blush: "rgba(244, 138, 146, 0.45)",
+    tongue: "#ee7884",
+    collar: "#4c96d8",
+    bell: "#ffd55c",
+    stripe: "#ab521a",
+    eyeIris: "#8ea83e",
+    brow: null,
   },
 };
 
-function drawCapsule(ctx, x0, y0, x1, y1, r, fill, stroke, lw = 2.4) {
+function drawCapsule(ctx, x0, y0, x1, y1, r, fill, outline, lw = 1.6) {
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  if (stroke) {
-    ctx.strokeStyle = stroke;
+  if (outline) {
+    ctx.strokeStyle = outline;
     ctx.lineWidth = r * 2 + lw * 2;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -76,10 +98,9 @@ function drawCapsule(ctx, x0, y0, x1, y1, r, fill, stroke, lw = 2.4) {
 }
 
 function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, radius, fill, pawFill, outline) {
-  // Simple analytic 2-bone IK solver so knees/elbows bend naturally!
   const dx = footX - hx;
   const dy = footY - hy;
-  const dist = Math.max(4, Math.min(upperLen + lowerLen - 0.5, Math.hypot(dx, dy)));
+  const dist = Math.max(3, Math.min(upperLen + lowerLen - 0.3, Math.hypot(dx, dy)));
   const baseAng = Math.atan2(dy, dx);
   const cosA = (upperLen * upperLen + dist * dist - lowerLen * lowerLen) / (2 * upperLen * dist);
   const a = Math.acos(Math.max(-1, Math.min(1, cosA)));
@@ -87,19 +108,17 @@ function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, ra
   const kx = hx + Math.cos(kneeAng) * upperLen;
   const ky = hy + Math.sin(kneeAng) * upperLen;
 
-  // Outline pass
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = outline;
-  ctx.lineWidth = radius * 2 + 4.8;
+  ctx.lineWidth = radius * 2 + 2.8;
   ctx.beginPath();
   ctx.moveTo(hx, hy);
   ctx.lineTo(kx, ky);
   ctx.lineTo(footX, footY);
   ctx.stroke();
 
-  // Fill pass
   ctx.strokeStyle = fill;
   ctx.lineWidth = radius * 2;
   ctx.beginPath();
@@ -108,12 +127,12 @@ function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, ra
   ctx.lineTo(footX, footY);
   ctx.stroke();
 
-  // Cute rounded paw at foot
+  // Cozy rounded paw
   ctx.fillStyle = pawFill;
   ctx.strokeStyle = outline;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.ellipse(footX + 3, footY + 1, radius + 3.2, radius * 0.82, 0, 0, Math.PI * 2);
+  ctx.ellipse(footX + 1.8, footY + 0.5, radius + 2.2, radius * 0.85, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.restore();
@@ -121,43 +140,41 @@ function drawLeg2Bone(ctx, hx, hy, footX, footY, upperLen, lowerLen, bendDir, ra
 
 function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, isHappy = false) {
   const segs = species === "cat" ? 6 : 4;
-  const segLen = species === "cat" ? 10.5 : 8.5;
-  const baseR = species === "cat" ? 5.6 : 6.4;
+  const segLen = species === "cat" ? 6.6 : 5.4;
+  const baseR = species === "cat" ? 3.5 : 4.2;
   let px = baseX;
   let py = baseY;
-  let ang = species === "cat" ? -2.25 : -2.35; // pointing up-left behind body
+  let ang = species === "cat" ? -2.28 : -2.35;
   const pts = [{ x: px, y: py }];
 
   for (let i = 1; i <= segs; i++) {
     const t = i / segs;
-    const wave = Math.sin(phase * (isHappy ? 1.8 : 1.0) - i * 0.58) * (0.22 + 0.14 * t) * energy;
-    const curl = species === "cat" ? 0.18 * t : 0.08 * t;
+    const wave = Math.sin(phase * (isHappy ? 1.85 : 1.0) - i * 0.56) * (0.20 + 0.14 * t) * energy;
+    const curl = species === "cat" ? 0.22 * t : 0.08 * t;
     ang += wave + curl;
     px += Math.cos(ang) * segLen;
     py += Math.sin(ang) * segLen;
     pts.push({ x: px, y: py });
   }
 
-  // Outline pass
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (let i = 0; i < pts.length - 1; i++) {
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = (baseR - i * 0.25) * 2 + 4.8;
+    ctx.lineWidth = (baseR - i * 0.15) * 2 + 2.8;
     ctx.beginPath();
     ctx.moveTo(pts[i].x, pts[i].y);
     ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
     ctx.stroke();
   }
-  // Fill pass + cream tip or tabby stripes
   for (let i = 0; i < pts.length - 1; i++) {
     const isTip = i === pts.length - 2;
     let col = p.fur;
     if (species === "dog" && isTip) col = p.cream;
     if (species === "cat" && i % 2 === 1) col = p.stripe;
     ctx.strokeStyle = col;
-    ctx.lineWidth = (baseR - i * 0.25) * 2;
+    ctx.lineWidth = (baseR - i * 0.15) * 2;
     ctx.beginPath();
     ctx.moveTo(pts[i].x, pts[i].y);
     ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
@@ -167,95 +184,92 @@ function drawMultiSegmentTail(ctx, species, p, baseX, baseY, phase, energy = 1, 
 }
 
 function drawBackPopcornView(ctx, s, p, tSec, species) {
-  // Cozy back view on the couch watching a movie/YouTube with a striped popcorn bucket!
-  const breath = Math.sin(s.breathPhase) * 1.6;
-  const chew = Math.floor(tSec * 2.2) % 3; // 0=rest, 1=dip into bucket, 2=lift kernel to mouth
+  const breath = Math.sin(s.breathPhase) * 1.1;
+  const chew = Math.floor(tSec * 2.2) % 3;
 
   // Striped popcorn bucket beside right paw
-  const bx = 36;
-  const by = -2;
+  const bx = 22;
+  const by = -1;
   ctx.save();
-  ctx.fillStyle = "#d94e4a";
+  ctx.fillStyle = "#d94d48";
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.4;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(bx - 16, by - 28);
-  ctx.lineTo(bx + 16, by - 28);
-  ctx.lineTo(bx + 12, by + 2);
-  ctx.lineTo(bx - 12, by + 2);
+  ctx.moveTo(bx - 10, by - 18);
+  ctx.lineTo(bx + 10, by - 18);
+  ctx.lineTo(bx + 8, by + 1);
+  ctx.lineTo(bx - 8, by + 1);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-  // Cream stripes
+
   ctx.fillStyle = "#fff8e8";
-  for (const sx of [-9, -1, 7]) {
-    ctx.fillRect(bx + sx, by - 26, 4.5, 26);
+  for (const sx of [-6, -1, 4]) {
+    ctx.fillRect(bx + sx, by - 17, 3, 17);
   }
-  // Fluffy popcorn mound
-  for (const [px, py, r] of [[-10, -30, 6], [-2, -34, 7], [8, -31, 6.2], [2, -28, 5.8], [-6, -27, 5.2]]) {
+  for (const [px, py, r] of [[-6, -19, 3.8], [-1, -22, 4.4], [5, -20, 3.8], [1, -18, 3.6], [-4, -17, 3.2]]) {
     ctx.fillStyle = "#ffe896";
     ctx.beginPath();
     ctx.arc(bx + px, by + py, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.0;
     ctx.stroke();
   }
   ctx.restore();
 
   // Swaying tail peeking out left
-  drawMultiSegmentTail(ctx, species, p, -16, -12, tSec * 2.2, 0.7, false);
+  drawMultiSegmentTail(ctx, species, p, -10, -8, tSec * 2.1, 0.72, false);
 
-  // Seated rounded back torso
+  // Back torso
   ctx.save();
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.ellipse(0, -26 - breath * 0.4, 27, 25 + breath * 0.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -16 - breath * 0.3, 17, 15.5 + breath * 0.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   if (species === "cat") {
     ctx.fillStyle = p.stripe;
-    for (const dy of [-34, -24, -14]) {
+    for (const dy of [-21, -15, -9]) {
       ctx.beginPath();
-      ctx.ellipse(0, dy, 13, 2.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, dy, 8.5, 1.8, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   // Right arm scooping popcorn
-  let pawX = 24;
-  let pawY = -18;
+  let pawX = 15;
+  let pawY = -12;
   if (chew === 1) {
-    pawX = bx - 2;
-    pawY = by - 31;
+    pawX = bx - 1;
+    pawY = by - 20;
   } else if (chew === 2) {
-    pawX = 18;
-    pawY = -58;
+    pawX = 11;
+    pawY = -36;
   }
-  drawCapsule(ctx, 18, -32, pawX, pawY, 6.8, species === "dog" ? p.cream : p.fur, p.outline, 2.2);
+  drawCapsule(ctx, 11, -20, pawX, pawY, 4.2, species === "dog" ? p.cream : p.fur, p.outline, 1.4);
   if (chew === 2) {
     ctx.fillStyle = "#ffe896";
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
-    ctx.arc(pawX, pawY - 6, 4.8, 0, Math.PI * 2);
+    ctx.arc(pawX, pawY - 4, 3.0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
   // Head (back view)
-  const headY = -62 - breath * 0.6;
-  // Ears
+  const headY = -39 - breath * 0.4;
   if (species === "dog") {
     for (const side of [-1, 1]) {
       ctx.fillStyle = p.ear;
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.ellipse(side * 27, headY + 4, 10, 17, side * 0.25, 0, Math.PI * 2);
+      ctx.ellipse(side * 17, headY + 2.5, 6.2, 10.5, side * 0.24, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -263,11 +277,11 @@ function drawBackPopcornView(ctx, s, p, tSec, species) {
     for (const side of [-1, 1]) {
       ctx.fillStyle = p.fur;
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(side * 26, headY - 8);
-      ctx.lineTo(side * 29, headY - 34);
-      ctx.lineTo(side * 8, headY - 22);
+      ctx.moveTo(side * 16, headY - 5);
+      ctx.lineTo(side * 18, headY - 21);
+      ctx.lineTo(side * 5, headY - 14);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -276,17 +290,17 @@ function drawBackPopcornView(ctx, s, p, tSec, species) {
 
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.ellipse(0, headY, 29, 25, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, headY, 18.5, 16, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   if (species === "cat") {
     ctx.fillStyle = p.stripe;
-    for (const dy of [-12, -2, 7]) {
+    for (const dy of [-8, -2, 4]) {
       ctx.beginPath();
-      ctx.ellipse(0, headY + dy, 10, 2.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, headY + dy, 6.5, 1.5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -294,21 +308,18 @@ function drawBackPopcornView(ctx, s, p, tSec, species) {
   // Collar peeking from back
   ctx.fillStyle = p.collar;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(-18, -44, 36, 8, 4);
-  ctx.fill();
-  ctx.stroke();
+  ctx.lineWidth = 1.3;
+  ctx.fillRect(-11, -28, 22, 5);
+  ctx.strokeRect(-11, -28, 22, 5);
   ctx.restore();
 }
 
-export function drawArticulatedPet(ctx, s, nowMs) {
+function drawSkeleton(ctx, s, nowMs) {
   const species = s.profile?.pet_type === "cat" ? "cat" : "dog";
   const p = PALETTES[species];
   const tSec = nowMs * 0.001;
   const st = s.state;
 
-  // Back view with popcorn bucket on the couch!
   if (st === "couch") {
     drawBackPopcornView(ctx, s, p, tSec, species);
     return;
@@ -321,81 +332,87 @@ export function drawArticulatedPet(ctx, s, nowMs) {
   const isEatOrDrink = st === "eat" || st === "drink";
   const isTyping = st === "copy";
   const isKnocking = st === "knock";
+  const isCatKnead = species === "cat" && (st === "happy" || s.mood === "cozy");
 
   const breath = Math.sin(s.breathPhase);
   const stridePhase = s.walkPhase;
 
-  // Torso geometry
+  // Compact cozy proportions (in pixel-buffer units)
   let torsoX = 0;
-  let torsoY = -36 - breath * 1.4;
-  let torsoRx = 31;
-  let torsoRy = 20 + breath * 0.6;
+  let torsoY = (species === "cat" ? -21 : -22) - breath * 0.9;
+  let torsoRx = species === "cat" ? 19 : 20;
+  let torsoRy = species === "cat" ? 12 : 13 + breath * 0.35;
   let torsoTilt = 0;
 
   if (isMoving) {
-    torsoY = -38 + Math.abs(Math.sin(stridePhase)) * (isFast ? -4.5 : -2.5);
-    torsoTilt = Math.sin(stridePhase) * (isFast ? 0.06 : 0.03);
+    torsoY = -23 + Math.abs(Math.sin(stridePhase)) * (isFast ? -3.0 : -1.6);
+    torsoTilt = Math.sin(stridePhase) * (isFast ? 0.065 : 0.032);
   } else if (isEatOrDrink) {
-    torsoY = -32 + Math.sin(tSec * 9) * 1.5;
-    torsoTilt = 0.22;
+    torsoY = -19 + Math.sin(tSec * 9) * 0.9;
+    torsoTilt = 0.24;
   } else if (isFlop) {
-    torsoY = -18;
-    torsoRx = 35;
-    torsoRy = 17;
-    torsoTilt = -0.1;
+    torsoY = -11;
+    torsoRx = 22;
+    torsoRy = 10.5;
+    torsoTilt = -0.09;
   } else if (st === "music") {
-    torsoY = -37 + Math.abs(Math.sin(s.vibePhase)) * -5;
-    torsoTilt = Math.sin(s.vibePhase) * 0.08;
+    torsoY = -22 + Math.abs(Math.sin(s.vibePhase)) * -3.2;
+    torsoTilt = Math.sin(s.vibePhase) * 0.085;
   }
 
-  // Compute 4 independent 2-bone leg foot targets (parabolic lift during stride!)
-  const hipBackX = torsoX - 20;
-  const hipBackY = torsoY + 6;
-  const shFrontX = torsoX + 18;
-  const shFrontY = torsoY + 7;
+  const hipBackX = torsoX - 12.5;
+  const hipBackY = torsoY + 3.5;
+  const shFrontX = torsoX + 11.5;
+  const shFrontY = torsoY + 4.0;
 
-  const strideAmp = isFast ? 21 : 14;
-  const liftAmp = isFast ? 14 : 9;
+  const strideAmp = isFast ? 13.5 : 9.0;
+  const liftAmp = isFast ? 9.0 : 5.5;
 
   function strideFoot(baseX, phaseOffset) {
     if (!isMoving) {
-      if (isFlop) return { x: baseX + 10, y: -4 };
-      return { x: baseX, y: -2 };
+      if (isFlop) return { x: baseX + 6, y: -2 };
+      return { x: baseX, y: -1 };
     }
     const ph = stridePhase + phaseOffset;
-    const fx = baseX + Math.cos(ph) * strideAmp;
-    const fy = -2 - Math.max(0, Math.sin(ph)) * liftAmp;
-    return { x: fx, y: fy };
+    return {
+      x: baseX + Math.cos(ph) * strideAmp,
+      y: -1 - Math.max(0, Math.sin(ph)) * liftAmp,
+    };
   }
 
-  // Diagonal quadruped gait phase offsets: (FL, BR) paired opposite (FR, BL)
-  const fBL = strideFoot(hipBackX - 2, Math.PI);
-  const fFL = strideFoot(shFrontX - 2, 0);
-  const fBR = strideFoot(hipBackX + 2, 0);
-  const fFR = strideFoot(shFrontX + 4, Math.PI);
+  const fBL = strideFoot(hipBackX - 1.5, Math.PI);
+  const fFL = strideFoot(shFrontX - 1.5, 0);
+  const fBR = strideFoot(hipBackX + 1.5, 0);
+  const fFR = strideFoot(shFrontX + 2.5, Math.PI);
 
-  // Expressive action overrides for near front paw (FR)!
+  // Species & action limb overrides!
   if (isTyping) {
-    const tap = Math.sin(tSec * 16) * 5;
-    fFR.x = 34;
-    fFR.y = -20 + tap;
+    fFR.x = 22;
+    fFR.y = -12 + Math.sin(tSec * 16) * 3.2;
+    fFL.x = 18;
+    fFL.y = -10 + Math.cos(tSec * 16) * 2.8;
   } else if (isKnocking) {
     const tap = Math.sin(tSec * 13);
-    fFR.x = 40 + tap * 6;
-    fFR.y = -48 - Math.abs(tap) * 6;
-  } else if (st === "happy") {
-    fFR.x = shFrontX + 12;
-    fFR.y = -18 + Math.sin(tSec * 10) * 6;
+    fFR.x = 26 + tap * 3.8;
+    fFR.y = -30 - Math.abs(tap) * 3.8;
+  } else if (isCatKnead) {
+    // Authentic happy cat "making biscuits" kneading paws!
+    fFR.y = -2 - Math.max(0, Math.sin(tSec * 7.5)) * 6;
+    fFL.y = -2 - Math.max(0, Math.sin(tSec * 7.5 + Math.PI)) * 6;
+  } else if (st === "happy" && species === "dog") {
+    // Eager dog happy front paw bounce!
+    fFR.x = shFrontX + 8;
+    fFR.y = -11 + Math.sin(tSec * 10) * 3.5;
   }
 
-  // 1. Far-side legs behind body (depth shading)
-  drawLeg2Bone(ctx, hipBackX - 3, hipBackY, fBL.x, fBL.y, 17, 17, -1, 6.2, p.furFar, p.furFar, p.outline);
-  drawLeg2Bone(ctx, shFrontX - 3, shFrontY, fFL.x, fFL.y, 16, 17, 1, 6.0, p.furFar, p.furFar, p.outline);
+  // 1. Far-side legs (depth-shaded)
+  drawLeg2Bone(ctx, hipBackX - 2, hipBackY, fBL.x, fBL.y, 10.5, 10.5, -1, 3.8, p.furFar, p.furFar, p.outline);
+  drawLeg2Bone(ctx, shFrontX - 2, shFrontY, fFL.x, fFL.y, 10.0, 10.5, 1, 3.7, p.furFar, p.furFar, p.outline);
 
   // 2. Multi-segment swaying tail
   const tailEnergy = isHappy ? 1.55 : isMoving ? 1.25 : 0.72;
-  const tailPhase = st === "music" ? s.vibePhase : tSec * (isFast ? 6.5 : 3.2);
-  drawMultiSegmentTail(ctx, species, p, torsoX - torsoRx + 5, torsoY - 4, tailPhase, tailEnergy, isHappy);
+  const tailPhase = st === "music" ? s.vibePhase : tSec * (isFast ? 6.5 : species === "cat" ? 2.4 : 3.8);
+  drawMultiSegmentTail(ctx, species, p, torsoX - torsoRx + 3, torsoY - 2, tailPhase, tailEnergy, isHappy);
 
   // 3. Breathing torso
   ctx.save();
@@ -403,289 +420,313 @@ export function drawArticulatedPet(ctx, s, nowMs) {
   ctx.rotate(torsoTilt);
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.ellipse(0, 0, torsoRx, torsoRy, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Warm soft highlight along back
+  // Back highlight + cream belly fluff
   ctx.fillStyle = p.furLight;
   ctx.beginPath();
-  ctx.ellipse(-2, -torsoRy * 0.52, torsoRx * 0.62, torsoRy * 0.28, -0.04, 0, Math.PI * 2);
+  ctx.ellipse(-1, -torsoRy * 0.50, torsoRx * 0.62, torsoRy * 0.28, -0.04, 0, Math.PI * 2);
   ctx.fill();
 
-  // Cream belly fluff
   ctx.fillStyle = p.cream;
   ctx.beginPath();
-  ctx.ellipse(8, torsoRy * 0.44, torsoRx * 0.52, torsoRy * 0.44, 0.1, 0, Math.PI * 2);
+  ctx.ellipse(5, torsoRy * 0.44, torsoRx * 0.52, torsoRy * 0.44, 0.1, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tabby flank stripes for cat
   if (species === "cat") {
     ctx.fillStyle = p.stripe;
-    for (const sx of [-16, -6, 4]) {
+    for (const sx of [-10, -4, 3]) {
       ctx.beginPath();
-      ctx.ellipse(sx, -6, 3.2, 8.5, 0.15, 0, Math.PI * 2);
+      ctx.ellipse(sx, -4, 2.0, 5.2, 0.14, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   ctx.restore();
 
-  // 4. Near-side legs in front of body
+  // 4. Near-side legs + seamless fur joint caps
   const pawCol = species === "dog" ? p.cream : p.fur;
-  drawLeg2Bone(ctx, hipBackX + 2, hipBackY, fBR.x, fBR.y, 17, 17, -1, 6.8, p.fur, pawCol, p.outline);
-  drawLeg2Bone(ctx, shFrontX + 2, shFrontY, fFR.x, fFR.y, 17, 18, 1, 6.6, p.fur, pawCol, p.outline);
-  // Seamless fur caps at hip & shoulder so legs flow organically out of the torso
+  drawLeg2Bone(ctx, hipBackX + 1.5, hipBackY, fBR.x, fBR.y, 10.5, 10.5, -1, 4.2, p.fur, pawCol, p.outline);
+  drawLeg2Bone(ctx, shFrontX + 1.5, shFrontY, fFR.x, fFR.y, 10.5, 11.0, 1, 4.0, p.fur, pawCol, p.outline);
   ctx.fillStyle = p.fur;
   ctx.beginPath();
-  ctx.ellipse(hipBackX + 2, hipBackY - 1, 9.5, 8.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(hipBackX + 1.5, hipBackY - 0.5, 6.2, 5.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(shFrontX + 2, shFrontY - 1, 9.2, 7.6, 0, 0, Math.PI * 2);
+  ctx.ellipse(shFrontX + 1.5, shFrontY - 0.5, 5.8, 4.8, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // 5. Collar + swaying golden bell
-  const colX = torsoX + 22;
-  const colY = torsoY - 11;
+  const colX = torsoX + 13.5;
+  const colY = torsoY - 7;
   ctx.save();
   ctx.fillStyle = p.collar;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.ellipse(colX, colY, 13, 6.5, 0.32, 0, Math.PI * 2);
+  ctx.ellipse(colX, colY, 8.2, 4.0, 0.30, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  const bellSwing = Math.sin(tSec * (isMoving ? 10 : 3)) * 2.5;
+  const bellSwing = Math.sin(tSec * (isMoving ? 10 : 3)) * 1.6;
   ctx.fillStyle = p.bell;
   ctx.beginPath();
-  ctx.arc(colX + 9 + bellSwing * 0.4, colY + 9, 5.2, 0, Math.PI * 2);
+  ctx.arc(colX + 6 + bellSwing * 0.35, colY + 5.8, 3.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = "#fffbe6";
-  ctx.fillRect(colX + 7, colY + 6, 2.2, 2.2);
+  ctx.fillRect(Math.round(colX + 5), Math.round(colY + 4), 1.5, 1.5);
   ctx.restore();
 
   // 6. Articulated Expressive Head
-  let headX = torsoX + 26;
-  let headY = torsoY - 29 - breath * 0.9;
+  let headX = torsoX + 16;
+  let headY = torsoY - 19 - breath * 0.6;
   let headTilt = Math.sin(tSec * 1.4) * 0.03;
 
   if (isEatOrDrink) {
-    headX = torsoX + 37;
-    headY = torsoY + 12 + Math.abs(Math.sin(tSec * 9.5)) * 6;
-    headTilt = 0.56;
+    headX = torsoX + 23;
+    headY = torsoY + 8 + Math.abs(Math.sin(tSec * 9.5)) * 3.8;
+    headTilt = 0.54;
   } else if (isTyping) {
-    headY = torsoY - 23 + Math.sin(tSec * 10) * 1.8;
+    headY = torsoY - 15 + Math.sin(tSec * 10) * 1.1;
     headTilt = 0.22;
-  } else if (isKnocking) {
-    headY = torsoY - 30;
-    headTilt = 0.08;
   } else if (st === "music") {
     headTilt = Math.sin(s.vibePhase) * 0.14;
-    headY = torsoY - 28 + Math.abs(Math.sin(s.vibePhase)) * -3;
+    headY = torsoY - 18 + Math.abs(Math.sin(s.vibePhase)) * -2;
   } else if (isFlop) {
-    headX = torsoX + 30;
-    headY = torsoY - 12;
+    headX = torsoX + 19;
+    headY = torsoY - 7;
     headTilt = 0.32;
   } else if (st === "happy") {
     headTilt = Math.sin(tSec * 6.5) * 0.08;
   }
 
-  // Smooth ear bounce
-  const earBounce = isMoving ? Math.sin(stridePhase * 2) * 0.18 : Math.sin(tSec * 2) * 0.04;
+  const earBounce = isMoving ? Math.sin(stridePhase * 2) * 0.20 : Math.sin(tSec * 2) * 0.04;
 
   ctx.save();
   ctx.translate(headX, headY);
   ctx.rotate(headTilt);
 
-  // Far ear behind head
+  // Far pointed ear for cat
   if (species === "cat") {
     ctx.save();
-    ctx.translate(10, -18);
+    ctx.translate(6.5, -11);
     ctx.rotate(0.24 - earBounce * 0.6);
     ctx.fillStyle = p.furDark;
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-9, 6);
-    ctx.lineTo(2, -19);
-    ctx.lineTo(11, 5);
+    ctx.moveTo(-5.5, 4);
+    ctx.lineTo(1.5, -12);
+    ctx.lineTo(7, 3.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
-  // Head main skull
+  // Head main shape
   ctx.fillStyle = p.fur;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 26, 22, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 17.5, 14.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Soft crown highlight
+  // Crown highlight
   ctx.fillStyle = p.furLight;
   ctx.beginPath();
-  ctx.ellipse(-2, -12, 14, 7, -0.1, 0, Math.PI * 2);
+  ctx.ellipse(-1.5, -7.8, 9.5, 4.4, -0.1, 0, Math.PI * 2);
   ctx.fill();
 
-  // Dog fluffy crown tuft / Cat tabby forehead stripes
   if (species === "dog") {
+    // Cozy puppy tuft
     ctx.fillStyle = p.fur;
     ctx.beginPath();
-    ctx.ellipse(-2, -21, 7, 4.5, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(-1, -13.5, 4.5, 2.8, -0.12, 0, Math.PI * 2);
     ctx.fill();
   } else {
+    // Classic tabby forehead M-stripes
     ctx.fillStyle = p.stripe;
-    for (const sx of [-7, 0, 7]) {
-      ctx.fillRect(sx - 1.5, -20, 3, sx === 0 ? 10 : 7);
+    for (const sx of [-4.5, 0, 4.5]) {
+      ctx.fillRect(sx - 1, -12.8, 2, sx === 0 ? 6.5 : 4.5);
     }
   }
 
-  // Soft cream muzzle protruding forward (+X)
+  // Soft cream muzzle
   ctx.fillStyle = p.cream;
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 1.9;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.ellipse(15, 7, species === "dog" ? 13 : 9.5, species === "dog" ? 9.5 : 7.5, 0.08, 0, Math.PI * 2);
+  ctx.ellipse(10, 4.6, species === "dog" ? 8.5 : 6.4, species === "dog" ? 6.2 : 4.8, 0.08, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   // Near ear (bouncy!)
   if (species === "dog") {
     ctx.save();
-    ctx.translate(-14, -4);
+    ctx.translate(-9.5, -2.5);
     ctx.rotate(0.28 + earBounce);
     ctx.fillStyle = p.ear;
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.ellipse(-2, 13, 10.5, 19, 0.12, 0, Math.PI * 2);
+    ctx.ellipse(-1, 8.5, 6.8, 12.2, 0.12, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   } else {
     ctx.save();
-    ctx.translate(-11, -17);
-    ctx.rotate(-0.2 + earBounce);
+    ctx.translate(-7.5, -11);
+    ctx.rotate(-0.20 + earBounce);
     ctx.fillStyle = p.fur;
     ctx.strokeStyle = p.outline;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-10, 7);
-    ctx.lineTo(-2, -19);
-    ctx.lineTo(10, 5);
+    ctx.moveTo(-6.5, 4.5);
+    ctx.lineTo(-1, -12.5);
+    ctx.lineTo(6.5, 3.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = p.earInner;
     ctx.beginPath();
-    ctx.moveTo(-6, 4);
-    ctx.lineTo(-1, -12);
-    ctx.lineTo(6, 3);
+    ctx.moveTo(-4, 2.8);
+    ctx.lineTo(-0.5, -8);
+    ctx.lineTo(4, 2.2);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  // Blush cheeks
+  // Blush
   ctx.fillStyle = p.blush;
   ctx.beginPath();
-  ctx.ellipse(3, 8, 5.8, 3.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(2, 5.2, 3.8, 2.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tracking pupil offset toward cursor!
-  const lookDx = Math.max(-2.2, Math.min(2.2, ((s.cursorX - s.x) * s.facing) * 0.01));
-  const lookDy = Math.max(-1.8, Math.min(1.8, (s.cursorY - (s.y - 68)) * 0.01));
+  // Dog soft expressive eyebrows
+  if (species === "dog" && p.brow) {
+    ctx.strokeStyle = p.brow;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-1, -7.2);
+    ctx.lineTo(3.5, isHappy ? -8.5 : -7.5);
+    ctx.moveTo(9, -7.0);
+    ctx.lineTo(13, isHappy ? -8.0 : -6.8);
+    ctx.stroke();
+  }
 
-  // Eyes (blink, happy arcs, or big glossy tracking eyes!)
-  const eyePositions = [[2, -3], [17, -2]];
-  for (const [ex, ey] of eyePositions) {
-    if (s.blinking || isEatOrDrink) {
+  // Smooth cursor-tracking pupils
+  const lookDx = Math.max(-1.4, Math.min(1.4, ((s.cursorX - s.x) * s.facing) * 0.006));
+  const lookDy = Math.max(-1.2, Math.min(1.2, (s.cursorY - (s.y - 68)) * 0.006));
+
+  // Eyes (glossy tracking, blink / cat slow-blink, or happy arcs!)
+  const catSlowBlink = species === "cat" && s.mood === "cozy" && Math.sin(tSec * 0.8) > 0.92;
+  for (const [ex, ey] of [[1.5, -2.0], [11.2, -1.4]]) {
+    if (s.blinking || isEatOrDrink || catSlowBlink) {
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 1.9;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(ex - 4.5, ey + 1);
-      ctx.lineTo(ex + 4.5, ey + 1);
+      ctx.moveTo(ex - 2.8, ey + 0.8);
+      ctx.lineTo(ex + 2.8, ey + 0.8);
       ctx.stroke();
     } else if (st === "happy" || st === "music" || isFlop) {
       ctx.strokeStyle = p.outline;
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 1.9;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.arc(ex, ey + 2.5, 4.8, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.arc(ex, ey + 1.8, 3.0, Math.PI * 1.12, Math.PI * 1.88);
       ctx.stroke();
     } else {
       ctx.fillStyle = p.outline;
       ctx.beginPath();
-      ctx.ellipse(ex, ey, 5.4, 6.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, ey, 3.4, 4.0, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Iris tint
       ctx.fillStyle = p.eyeIris;
       ctx.beginPath();
-      ctx.ellipse(ex + lookDx * 0.6, ey + lookDy * 0.6 + 1, 3.4, 3.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex + lookDx * 0.5, ey + lookDy * 0.5 + 0.6, 2.2, 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Glossy pupil + 2 crisp catchlights
       ctx.fillStyle = "#180e0a";
       ctx.beginPath();
-      ctx.arc(ex + lookDx, ey + lookDy, 2.2, 0, Math.PI * 2);
+      ctx.arc(ex + lookDx, ey + lookDy, 1.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#fffdf6";
-      ctx.beginPath();
-      ctx.arc(ex - 1.8, ey - 2.4, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(ex + 1.8, ey + 1.8, 0.9, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(Math.round(ex - 1.6), Math.round(ey - 2.2), 1.6, 1.6);
+      ctx.fillRect(Math.round(ex + 0.8), Math.round(ey + 0.6), 1.0, 1.0);
     }
   }
 
   // Cute wet nose
   ctx.fillStyle = p.nose;
   ctx.beginPath();
-  ctx.ellipse(22, 4, species === "dog" ? 4.4 : 3.2, species === "dog" ? 3.2 : 2.3, 0, 0, Math.PI * 2);
+  ctx.ellipse(14.5, 2.6, species === "dog" ? 2.9 : 2.1, species === "dog" ? 2.1 : 1.5, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.6)";
-  ctx.fillRect(20, 2, 2.2, 1.6);
+  ctx.fillStyle = "rgba(255,255,255,0.65)";
+  ctx.fillRect(13, 1.3, 1.5, 1.1);
 
-  // Expressive mouth & panting happy tongue
+  // Expressive mouth & panting pink tongue
   ctx.strokeStyle = p.outline;
-  ctx.lineWidth = 2.0;
+  ctx.lineWidth = 1.3;
   ctx.lineCap = "round";
   if (isHappy && !isEatOrDrink) {
-    const pant = Math.sin(tSec * 12) * 1.4;
+    const pant = Math.sin(tSec * 12) * 0.9;
     ctx.beginPath();
-    ctx.arc(18, 9, 4.5, 0, Math.PI);
+    ctx.arc(11.8, 5.8, 2.8, 0, Math.PI);
     ctx.stroke();
-    // Cute wagging pink tongue
     ctx.fillStyle = p.tongue;
     ctx.beginPath();
-    ctx.ellipse(19, 13.5 + pant * 0.5, 3.8, 5.0, 0.15, 0, Math.PI * 2);
+    ctx.ellipse(12.2, 8.8 + pant * 0.4, 2.5, 3.3, 0.14, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.moveTo(14, 10);
-    ctx.quadraticCurveTo(18, 13.5, 22, 10);
+    ctx.moveTo(9.2, 6.4);
+    ctx.quadraticCurveTo(11.8, 8.6, 14.2, 6.4);
     ctx.stroke();
   }
 
   // Delicate cat whiskers
   if (species === "cat") {
-    ctx.strokeStyle = "rgba(255, 252, 246, 0.85)";
-    ctx.lineWidth = 1.3;
-    for (const wy of [4, 7.5, 11]) {
+    ctx.strokeStyle = "rgba(255, 252, 246, 0.88)";
+    ctx.lineWidth = 0.9;
+    for (const wy of [2.6, 4.9, 7.2]) {
       ctx.beginPath();
-      ctx.moveTo(22, wy);
-      ctx.lineTo(35, wy + (wy - 7.5) * 0.45);
+      ctx.moveTo(14.5, wy);
+      ctx.lineTo(23.5, wy + (wy - 4.9) * 0.45);
       ctx.stroke();
     }
   }
 
+  ctx.restore();
+}
+
+export function drawArticulatedPet(ctx, s, nowMs) {
+  ensureBuffer();
+  if (!bufCtx) {
+    // Headless fallback
+    drawSkeleton(ctx, s, nowMs);
+    return;
+  }
+
+  bufCtx.clearRect(0, 0, BUF_W, BUF_H);
+  bufCtx.save();
+  bufCtx.translate(FOOT_X, FOOT_Y);
+  drawSkeleton(bufCtx, s, nowMs);
+  bufCtx.restore();
+
+  // Blit with crisp nearest-neighbor scaling so EVERY moving joint is authentic pixel art!
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  const dw = Math.round(BUF_W * PIXEL_SCALE);
+  const dh = Math.round(BUF_H * PIXEL_SCALE);
+  const dx = Math.round(-FOOT_X * PIXEL_SCALE);
+  const dy = Math.round(-FOOT_Y * PIXEL_SCALE);
+  ctx.drawImage(bufCanvas, 0, 0, BUF_W, BUF_H, dx, dy, dw, dh);
   ctx.restore();
 }
