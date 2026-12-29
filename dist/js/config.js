@@ -3,8 +3,8 @@
 export const CONFIG = {
   dockOffsetPx: 36,
   tickHz: 30,
-  awakeFps: 24,
-  sleepFps: 4,
+  awakeFps: 20,
+  sleepFps: 3,
 
   // Sprite sheet layout (dist/assets/pets.png: 1440x320, 9 cols x 2 rows)
   sprite: {
@@ -45,10 +45,10 @@ export const CONFIG = {
 
   // Timers & caps (no unbounded lists!)
   limits: {
-    maxHearts: 18,
-    maxSparkles: 20,
-    maxKibble: 16,
-    maxZzz: 6,
+    maxHearts: 10,
+    maxSparkles: 10,
+    maxKibble: 12,
+    maxZzz: 4,
     kibblePerDrop: 8,
     maxAffection: 100,
     affectionGain: 2,

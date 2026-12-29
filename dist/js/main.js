@@ -26,7 +26,14 @@ function listen(event, handler) {
 }
 
 const canvas = document.getElementById("stage");
-const ctx = canvas.getContext("2d");
+const ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
+const LOW_END =
+  (typeof navigator !== "undefined" &&
+    ((navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+      (navigator.deviceMemory && navigator.deviceMemory <= 4))) ||
+  (typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) ||
+  false;
 const previewHud = document.getElementById("preview-hud");
 const houseMenu = document.getElementById("house-menu");
 const foodMenu = document.getElementById("food-menu");
@@ -56,8 +63,9 @@ let sim = null;
 let hoverTip = null; // { text, x, y }
 let activeCtxBtn = null;
 
-// Cozy floating ambient motes for the dusk room preview (capped at 14 for low CPU/GPU)
-const motes = Array.from({ length: 14 }, (_, i) => ({
+// Cozy floating ambient motes for the dusk room preview (8 on low-end, 14 normal)
+const moteCount = LOW_END ? 8 : 14;
+const motes = Array.from({ length: moteCount }, (_, i) => ({
   x: (i * 97) % 1400,
   y: (i * 53) % 520,
   r: 1.5 + (i % 3) * 0.8,
@@ -799,7 +807,12 @@ function render(nowMs = performance.now()) {
 
     // Apply gentle horizontal torso/tail shear anchored at the planted paws
     const shearX = Math.max(-0.075, Math.min(0.075, s.tailSway || 0));
+    const hasHeadMotion =
+      Math.abs(s.headTilt || 0) >= 0.008 ||
+      Math.abs(s.headNod || 0) >= 0.4 ||
+      Math.abs(s.headShiftX || 0) >= 0.4;
     const useArticulatedHead =
+      hasHeadMotion &&
       s.state !== "sleep" &&
       s.state !== "perch_sleep" &&
       s.state !== "flop" &&
@@ -1330,20 +1343,48 @@ function nextFrameDelayMs(s) {
     s.state === "idle" || s.state === "watch" || s.state === "couch" || s.state === "perch";
 
   if (isCalmState && !hasDynamicFx) {
-    return 100; // 10 fps calm idle
+    return LOW_END ? 167 : 125; // 6 fps low-end / 8 fps normal calm idle
   }
-  return Math.round(1000 / CONFIG.awakeFps); // ~42 ms (24 fps) active
+  const activeFps = LOW_END ? 15 : CONFIG.awakeFps;
+  return Math.round(1000 / activeFps); // 67 ms low-end / 50 ms normal
 }
 
 function scheduleNextLoop() {
   if (loopTimer) clearTimeout(loopTimer);
-  const delayMs = nextFrameDelayMs(sim?.state);
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    loopTimer = null;
+    return;
+  }
+  const delayMs =
+    sim?.state?.state === "sleep" || sim?.state?.state === "perch_sleep"
+      ? LOW_END
+        ? 500 // 2 fps low-end sleeping
+        : Math.round(1000 / CONFIG.sleepFps) // ~333 ms (3 fps) sleeping
+      : nextFrameDelayMs(sim?.state);
   loopTimer = setTimeout(loop, delayMs);
 }
 
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      if (loopTimer) {
+        clearTimeout(loopTimer);
+        loopTimer = null;
+      }
+    } else if (sim && !loopTimer) {
+      lastFrameMs = performance.now();
+      scheduleNextLoop();
+    }
+  });
+}
+
 function loop() {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    loopTimer = null;
+    return;
+  }
   const nowMs = performance.now();
-  const elapsed = Math.min(300, Math.max(0, nowMs - lastFrameMs));
+  const elapsed = Math.min(500, Math.max(0, nowMs - lastFrameMs));
   lastFrameMs = nowMs;
 
   if (previewShakeMs > 0) {
@@ -1361,7 +1402,7 @@ function loop() {
     console.error("Cozy Companion render error:", err);
   }
   pushHitboxes(false);
-  if (isPreview && nowMs - lastHudMs > 350) {
+  if (isPreview && nowMs - lastHudMs > (LOW_END ? 500 : 350)) {
     lastHudMs = nowMs;
     updateHud();
   }
