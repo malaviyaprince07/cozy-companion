@@ -605,62 +605,71 @@ function render(nowMs = performance.now()) {
     ctx.fill();
   }
 
-  // Pulsing warm glow behind sleeping house fades smoothly IN/OUT
-  if (s.sleepGlowAlpha > 0.01) {
-    const pulse = (0.28 + 0.1 * Math.sin(nowMs * 0.003)) * s.sleepGlowAlpha;
-    const gx = house.x + house.w * 0.76;
-    const gy = house.y + house.h * 0.72;
-    const grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, 115);
-    grad.addColorStop(0, `rgba(255, 224, 128, ${pulse})`);
-    grad.addColorStop(1, "rgba(255, 224, 128, 0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(gx, gy, 115, 0, Math.PI * 2);
-    ctx.fill();
+  // Desktop-only house & bowls smoothly disappear in fullscreen, leaving only the couch!
+  if (s.houseEnvAlpha > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = s.houseEnvAlpha;
+
+    // Pulsing warm glow behind sleeping house fades smoothly IN/OUT
+    if (s.sleepGlowAlpha > 0.01) {
+      const pulse = (0.28 + 0.1 * Math.sin(nowMs * 0.003)) * s.sleepGlowAlpha;
+      const gx = house.x + house.w * 0.76;
+      const gy = house.y + house.h * 0.72;
+      const grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, 115);
+      grad.addColorStop(0, `rgba(255, 224, 128, ${pulse})`);
+      grad.addColorStop(1, "rgba(255, 224, 128, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 115, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Grounded contact shadows aligned to visual sprite centers
+    drawGroundShadow(waterBowl.x + waterBowl.w / 2, floorY + 2, 30, 5, 0.30);
+    drawGroundShadow(house.x + 118, floorY + 2, 82, 9, 0.36);
+    drawGroundShadow(foodBowl.x + foodBowl.w / 2, floorY + 2, 30, 5, 0.30);
+
+    // Water bowl, House, Food bowl (flush with floorY!)
+    if (assets.bowlWater) ctx.drawImage(assets.bowlWater, waterBowl.x, waterBowl.y + 5);
+
+    const houseKey =
+      s.state === "sleep"
+        ? s.profile.pet_type === "cat"
+          ? "houseSleepCat"
+          : "houseSleepDog"
+        : "house";
+    if (assets[houseKey]) ctx.drawImage(assets[houseKey], house.x, house.y + 16);
+
+    if (assets.bowlFood) ctx.drawImage(assets.bowlFood, foodBowl.x, foodBowl.y + 5);
+
+    // Kibble inside bowl + spilled crumbs beside bowl
+    ctx.fillStyle = "#7a4a2a";
+    for (const k of s.kibble) {
+      ctx.fillRect(Math.round(k.x), Math.round(k.y) + 5, k.size, k.size);
+      ctx.fillStyle = "#9b643c";
+      ctx.fillRect(Math.round(k.x), Math.round(k.y) + 5, 2, 2);
+      ctx.fillStyle = "#7a4a2a";
+    }
+    if (s.spilledKibble > 0) {
+      const spots = [
+        [foodBowl.x - 10, floorY - 2],
+        [foodBowl.x - 20, floorY],
+        [foodBowl.x + foodBowl.w + 5, floorY - 1],
+      ];
+      for (let i = 0; i < Math.min(s.spilledKibble, spots.length); i++) {
+        const [sx, sy] = spots[i];
+        ctx.fillStyle = "#5c341c";
+        ctx.fillRect(sx, sy, 5, 4);
+        ctx.fillStyle = "#8a5432";
+        ctx.fillRect(sx + 1, sy, 3, 2);
+      }
+    }
+    ctx.restore();
   }
 
-  // Grounded contact shadows aligned to visual sprite centers (compensating PNG bottom padding!)
-  drawGroundShadow(waterBowl.x + waterBowl.w / 2, floorY + 2, 30, 5, 0.30);
-  drawGroundShadow(house.x + 118, floorY + 2, 82, 9, 0.36);
-  drawGroundShadow(foodBowl.x + foodBowl.w / 2, floorY + 2, 30, 5, 0.30);
+  // Couch & Floor Lamp always stay at the bottom-right corner!
   drawGroundShadow(couch.x + couch.w / 2, floorY + 3, 82, 10, 0.34);
   drawGroundShadow(lamp.x + lamp.w / 2, floorY + 2, 20, 5, 0.30);
-
-  // Water bowl, House, Food bowl (flush with floorY!)
-  if (assets.bowlWater) ctx.drawImage(assets.bowlWater, waterBowl.x, waterBowl.y + 5);
-
-  const houseKey =
-    s.state === "sleep"
-      ? s.profile.pet_type === "cat"
-        ? "houseSleepCat"
-        : "houseSleepDog"
-      : "house";
-  if (assets[houseKey]) ctx.drawImage(assets[houseKey], house.x, house.y + 16);
-
-  if (assets.bowlFood) ctx.drawImage(assets.bowlFood, foodBowl.x, foodBowl.y + 5);
-
-  // Kibble inside bowl + spilled crumbs beside bowl
-  ctx.fillStyle = "#7a4a2a";
-  for (const k of s.kibble) {
-    ctx.fillRect(Math.round(k.x), Math.round(k.y) + 5, k.size, k.size);
-    ctx.fillStyle = "#9b643c";
-    ctx.fillRect(Math.round(k.x), Math.round(k.y) + 5, 2, 2);
-    ctx.fillStyle = "#7a4a2a";
-  }
-  if (s.spilledKibble > 0) {
-    const spots = [
-      [foodBowl.x - 10, floorY - 2],
-      [foodBowl.x - 20, floorY],
-      [foodBowl.x + foodBowl.w + 5, floorY - 1],
-    ];
-    for (let i = 0; i < Math.min(s.spilledKibble, spots.length); i++) {
-      const [sx, sy] = spots[i];
-      ctx.fillStyle = "#5c341c";
-      ctx.fillRect(sx, sy, 5, 4);
-      ctx.fillStyle = "#8a5432";
-      ctx.fillRect(sx + 1, sy, 3, 2);
-    }
-  }
 
   // Couch & Floor Lamp (flush with floorY!)
   if (assets.couch) ctx.drawImage(assets.couch, couch.x, couch.y);
@@ -1035,11 +1044,12 @@ canvas.addEventListener("click", (e) => {
   const { house, waterBowl, foodBowl, couch, floorY } = sim.state.layout;
   const petBox = getPetBox();
 
+  const houseVisible = sim.state.houseEnvAlpha >= 0.2;
   // Pet priority: petting Buddy wins even when he stands in front of his house!
   if (sim.state.state !== "sleep" && rectHit(x, y, petBox)) sim.clickPet();
-  else if (rectHit(x, y, waterBowl)) sim.clickWaterBowl();
-  else if (rectHit(x, y, foodBowl)) sim.clickFoodBowl();
-  else if (rectHit(x, y, house)) sim.clickHouseLeft();
+  else if (houseVisible && rectHit(x, y, waterBowl)) sim.clickWaterBowl();
+  else if (houseVisible && rectHit(x, y, foodBowl)) sim.clickFoodBowl();
+  else if (houseVisible && rectHit(x, y, house)) sim.clickHouseLeft();
   else if (rectHit(x, y, couch)) sim.clickCouch();
   else {
     sim.closeMenus();
@@ -1123,6 +1133,9 @@ if (previewHud) {
     } else if (q === "sleep") {
       if (sim.state.state === "sleep") sim.wakeUp();
       else sim.goToSleep(true);
+    } else if (q === "fullscreen") {
+      sim.setFullscreen(!sim.state.isFullscreen);
+      e.target.classList.toggle("active", sim.state.isFullscreen);
     } else if (q === "coat") sim.cycleCoat();
     else if (q === "quiet") sim.toggleQuietMode();
     else if (q === "switch-pet") {
@@ -1264,6 +1277,9 @@ async function boot() {
         sim.state.state = "walk";
       }
     });
+    document.addEventListener("fullscreenchange", () => {
+      sim?.setFullscreen(Boolean(document.fullscreenElement));
+    });
   }
 
   window.__COZY_DEBUG__ = () =>
@@ -1275,7 +1291,14 @@ async function boot() {
     pushHitboxes(true);
   });
   listen("os-snapshot", (snap) => {
-    if (snap?.mode) sim.applyOsContext(snap.mode, snap.app_name || "", snap.window_bounds);
+    if (snap?.mode) {
+      sim.applyOsContext(
+        snap.mode,
+        snap.app_name || "",
+        snap.window_bounds,
+        snap.is_fullscreen
+      );
+    }
   });
   listen("cursor-pos", (pos) => {
     if (pos && sim.state.heldToy) sim.updateCursor(pos.x, pos.y);

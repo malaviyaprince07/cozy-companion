@@ -1,7 +1,7 @@
 /** Single source of truth for Cozy Companion constants, timings, layout, and messages. */
 
 export const CONFIG = {
-  dockOffsetPx: 84,
+  dockOffsetPx: 36,
   tickHz: 30,
   awakeFps: 30,
   sleepFps: 10,

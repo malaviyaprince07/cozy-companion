@@ -121,6 +121,8 @@ export function createPetSimulation({
     sleepByContext: false,
     quietMode: Boolean(cleanProfile.quiet_mode),
     lampOn: false,
+    isFullscreen: false,
+    houseEnvAlpha: 1,       // 1 on desktop/normal, fades smoothly to 0 in fullscreen (only couch remains)
 
     // Context awareness (with smart coding + music blending!)
     contextMode: "idle", // idle|coding|video|meeting|music
@@ -398,6 +400,10 @@ export function createPetSimulation({
         break;
       }
       case "sniff_bowl": {
+        if (state.isFullscreen) {
+          walkTo(84 + rng() * Math.max(80, state.layout.couch.x - 140));
+          break;
+        }
         const goFood = brain.drives.hunger >= brain.drives.thirst;
         const target = goFood
           ? state.layout.foodBowl.x + state.layout.foodBowl.w * 0.5 + 38
@@ -417,7 +423,8 @@ export function createPetSimulation({
         break;
       }
       case "climb_window": {
-        if (state.activeWindow) climbWindow(state.activeWindow);
+        // Stay roaming along the bottom floor automatically; window climb is manual-only.
+        walkTo(84 + rng() * Math.max(80, state.layout.couch.x - 140));
         break;
       }
       case "code_knock": {
@@ -1148,12 +1155,22 @@ export function createPetSimulation({
 
   // --- Context Awareness ---
 
-  function applyOsContext(mode, appName = "", windowBounds = undefined) {
+  function setFullscreen(flag) {
+    state.isFullscreen = Boolean(flag);
+    if (state.isFullscreen && state.openMenu) {
+      state.openMenu = null;
+    }
+  }
+
+  function applyOsContext(mode, appName = "", windowBounds = undefined, isFullscreen = undefined) {
     const prevMode = state.contextMode;
     state.contextMode = mode || "idle";
     state.contextApp = appName;
     if (windowBounds !== undefined) {
       setActiveWindow(windowBounds);
+    }
+    if (isFullscreen !== undefined) {
+      setFullscreen(isFullscreen);
     }
 
     if (state.contextMode === "meeting" && (state.state === "perch" || state.state === "climb")) {
@@ -1825,14 +1842,18 @@ export function createPetSimulation({
     state.sleepGlowAlpha += (targetSleep - state.sleepGlowAlpha) * fSoft;
     const targetVibe = state.state === "music" ? 1 : 0;
     state.vibeAmp += (targetVibe - state.vibeAmp) * fMed;
+    const targetHouseEnv = state.isFullscreen ? 0 : 1;
+    state.houseEnvAlpha += (targetHouseEnv - state.houseEnvAlpha) * fMed;
   }
 
   function getHitboxes() {
     const boxes = [];
     const { house, waterBowl, foodBowl, couch } = state.layout;
-    boxes.push({ id: "house", ...house });
-    boxes.push({ id: "water", ...waterBowl });
-    boxes.push({ id: "food", ...foodBowl });
+    if (state.houseEnvAlpha >= 0.2) {
+      boxes.push({ id: "house", ...house });
+      boxes.push({ id: "water", ...waterBowl });
+      boxes.push({ id: "food", ...foodBowl });
+    }
     boxes.push({ id: "couch", ...couch });
 
     if (state.state !== "sleep") {
@@ -1854,6 +1875,7 @@ export function createPetSimulation({
     tick,
     resize,
     setProfile,
+    setFullscreen,
     requestFacing,
     setActiveWindow,
     climbWindow,

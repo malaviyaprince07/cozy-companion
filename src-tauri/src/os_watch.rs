@@ -18,6 +18,7 @@ pub struct OsSnapshot {
     pub mode: String, // "idle" | "coding" | "video" | "meeting" | "music"
     pub app_name: String,
     pub window_bounds: Option<WindowBounds>,
+    pub is_fullscreen: bool,
 }
 
 const CODING_APPS: &[&str] = &[
@@ -75,41 +76,67 @@ pub fn start_os_watch(app: AppHandle) {
 fn detect_context(app: &AppHandle) -> OsSnapshot {
     let app_name = front_app_name().unwrap_or_default();
     let lower_app = app_name.to_lowercase();
-    let window_bounds = if app_name.is_empty() || lower_app == "cozy companion" || lower_app == "finder" {
-        None
-    } else {
-        front_window_bounds(app)
-    };
+    let is_desktop = app_name.is_empty() || lower_app == "cozy companion" || lower_app == "finder";
+    let window_bounds = if is_desktop { None } else { front_window_bounds(app) };
+    let is_fullscreen = if is_desktop { false } else { front_window_fullscreen(app) };
 
     if MEETING_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "meeting".into(), app_name, window_bounds };
+        return OsSnapshot { mode: "meeting".into(), app_name, window_bounds, is_fullscreen };
     }
     if VIDEO_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "video".into(), app_name, window_bounds };
+        return OsSnapshot { mode: "video".into(), app_name, window_bounds, is_fullscreen };
     }
     if MUSIC_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "music".into(), app_name, window_bounds };
+        return OsSnapshot { mode: "music".into(), app_name, window_bounds, is_fullscreen };
     }
     if CODING_APPS.iter().any(|k| lower_app.contains(k)) {
-        return OsSnapshot { mode: "coding".into(), app_name, window_bounds };
+        return OsSnapshot { mode: "coding".into(), app_name, window_bounds, is_fullscreen };
     }
 
     if BROWSERS.iter().any(|b| lower_app.contains(b)) {
         if let Some(title) = read_browser_tab_title_once(app, &app_name) {
             let lt = title.to_lowercase();
             if MEETING_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "meeting".into(), app_name, window_bounds };
+                return OsSnapshot { mode: "meeting".into(), app_name, window_bounds, is_fullscreen };
             }
             if MUSIC_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "music".into(), app_name, window_bounds };
+                return OsSnapshot { mode: "music".into(), app_name, window_bounds, is_fullscreen };
             }
             if VIDEO_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "video".into(), app_name, window_bounds };
+                return OsSnapshot { mode: "video".into(), app_name, window_bounds, is_fullscreen };
             }
         }
     }
 
-    OsSnapshot { mode: "idle".into(), app_name, window_bounds }
+    OsSnapshot { mode: "idle".into(), app_name, window_bounds, is_fullscreen }
+}
+
+#[cfg(target_os = "macos")]
+fn front_window_fullscreen(app: &AppHandle) -> bool {
+    {
+        let state = app.state::<AppState>();
+        if let Ok(guard) = state.0.lock() {
+            if guard.window_bounds_disabled {
+                return false;
+            }
+        };
+    }
+    let script = r#"tell application "System Events"
+        set fp to first application process whose frontmost is true
+        set fw to front window of fp
+        return value of attribute "AXFullScreen" of fw
+    end tell"#;
+    match Command::new("osascript").args(["-e", script]).output() {
+        Ok(out) if out.status.success() => {
+            String::from_utf8_lossy(&out.stdout).trim().eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn front_window_fullscreen(_app: &AppHandle) -> bool {
+    false
 }
 
 #[cfg(target_os = "macos")]

@@ -308,4 +308,16 @@ assert.equal(sim.state.turnPhase, "launch", "Launches smoothly into new directio
 stepSeconds(sim, 0.12);
 assert.equal(sim.state.isTurning, false, "Turn finishes cleanly without getting stuck");
 
-console.log("All 25 Cozy Companion smoke checks passed.");
+// 26. Fullscreen fades out house & bowls (only couch stays); desktop restores them
+sim.setFullscreen(true);
+stepSeconds(sim, 1.5);
+assert.ok(sim.state.houseEnvAlpha < 0.05, "House fades out in fullscreen");
+const fsIds = sim.getHitboxes().map((b) => b.id);
+assert.ok(!fsIds.includes("house") && !fsIds.includes("water") && !fsIds.includes("food"), "Hidden house/bowls drop hitboxes in fullscreen");
+assert.ok(fsIds.includes("couch"), "Couch stays visible & clickable in fullscreen");
+sim.setFullscreen(false);
+stepSeconds(sim, 1.5);
+assert.ok(sim.state.houseEnvAlpha > 0.95, "House fades back in on desktop");
+assert.ok(sim.getHitboxes().some((b) => b.id === "house"), "House hitbox returns on desktop");
+
+console.log("All 26 Cozy Companion smoke checks passed.");
