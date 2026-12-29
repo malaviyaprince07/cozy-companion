@@ -4,7 +4,7 @@ import { CONFIG } from "./config.js";
 import { loadAssets } from "./assets.js";
 import { createAudio } from "./audio.js";
 import { createPetSimulation } from "./pet.js";
-import { drawArticulatedPet, COAT_PALETTES } from "./rig.js";
+import { COAT_PALETTES } from "./rig.js";
 
 const tauriCore = window.__TAURI__?.core || null;
 const tauriEvent = window.__TAURI__?.event || null;
@@ -509,21 +509,26 @@ function selectPetFrameCol(s) {
     case "walk":
     case "chase":
     case "fetch":
+    case "carry":
+    case "spin":
+    case "climb":
+    case "drop":
       return walkFrames[walkIdx];
     case "eat":
     case "drink":
       return cols.eat;
     case "happy":
+    case "music":
       return cols.happy;
     case "couch":
       return cols.watch;
     case "sleep":
+    case "perch_sleep":
+    case "flop":
       return cols.sleep;
     case "copy":
     case "knock":
       return Math.floor(performance.now() / 220) % 2 === 0 ? cols.walk1 : cols.idle;
-    case "carry":
-      return walkFrames[walkIdx];
     default:
       return cols.idle;
   }
@@ -631,12 +636,34 @@ function render(nowMs = performance.now()) {
       );
     }
 
+    // Actual existing PNG character sprites from dist/assets/pets.png (nearest-neighbor pixel-art scaling)
     ctx.save();
     ctx.globalAlpha = s.petAlpha;
+    ctx.imageSmoothingEnabled = false;
     ctx.translate(Math.round(s.x), Math.round(drawYBase));
     ctx.rotate(s.tilt * 0.55);
-    ctx.scale(safeFacing * s.scaleX * rigScale, s.scaleY * rigScale);
-    drawArticulatedPet(ctx, s, nowMs);
+    const petImg = assets.pets;
+    if (petImg) {
+      const { cell, rows } = CONFIG.sprite;
+      const row = s.profile.pet_type === "cat" ? rows.cat : rows.dog;
+      const col = selectPetFrameCol(s);
+      const drawSize = Math.round(s.visualSize);
+      // Walking/side sprites in pets.png face LEFT natively, so flip by -safeFacing
+      ctx.scale(-safeFacing * s.scaleX, s.scaleY);
+      // Ground exact bottom paws (6px bottom transparent margin in 160px cell)
+      const footAnchorY = Math.round((154 / cell) * drawSize);
+      ctx.drawImage(
+        petImg,
+        col * cell,
+        row * cell,
+        cell,
+        cell,
+        Math.round(-drawSize / 2),
+        -footAnchorY,
+        drawSize,
+        drawSize
+      );
+    }
     ctx.restore();
 
     if (s.state === "carry" && s.carryingToy) {
