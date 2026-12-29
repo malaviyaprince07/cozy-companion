@@ -79,6 +79,11 @@ export function createPetSimulation({
     scaleVx: 0,
     scaleVy: 0,
     tilt: 0,                // smooth interpolated body tilt (radians)
+    headTilt: 0,            // independent head tilt toward cursor / mood (radians)
+    headNod: 0,             // independent head bob/nod (px)
+    headShiftX: 0,          // subtle horizontal head peek toward cursor (px)
+    tailPhase: 0,           // tail wag / body sway phase
+    tailSway: 0,            // smooth horizontal body/tail shear
     shadowScale: 1,         // ground shadow shrinks naturally during hops
     petAlpha: 1,            // fades smoothly when entering/exiting house
     seatOffsetY: 0,         // smoothly settles onto couch cushion (-38) vs floor (0)
@@ -1846,6 +1851,92 @@ export function createPetSimulation({
 
     state.tilt += (targetTilt - state.tilt) * Math.min(1, dt * 12);
     state.visualFacing += (state.facing - state.visualFacing) * fFast;
+
+    // Secondary full-body motion: independent head tilt/nod/peek + tail/torso sway
+    const curDx = state.cursorX - state.x;
+    const curDy = state.cursorY - (state.y - 78);
+    const curDist = Math.hypot(curDx, curDy) || 1;
+    const lookX = Math.max(-1, Math.min(1, curDx / 280));
+    const lookY = Math.max(-1, Math.min(1, curDy / 220));
+    const isCalmLook =
+      state.state === "idle" ||
+      state.state === "watch" ||
+      state.state === "perch" ||
+      state.state === "copy" ||
+      state.state === "couch";
+    const isExcited =
+      state.state === "happy" ||
+      state.state === "fetch" ||
+      state.state === "carry" ||
+      state.state === "chase" ||
+      state.state === "spin";
+    const isScared = state.state === "scared" || state.state === "freeze";
+    const isAsleep = state.state === "sleep" || state.state === "perch_sleep";
+
+    const wagSpeed = isAsleep
+      ? 1.1
+      : isScared
+      ? 0.0
+      : isExcited
+      ? 11.5
+      : state.state === "music"
+      ? 7.2
+      : state.state === "walk" || state.state === "climb"
+      ? 6.5
+      : state.mood === "playful"
+      ? 6.2
+      : 2.8;
+    const wagAmp = isAsleep
+      ? 0.006
+      : isScared
+      ? 0.0
+      : isExcited
+      ? 0.058
+      : state.state === "music"
+      ? 0.048 * Math.max(0.4, state.vibeAmp)
+      : state.state === "happy"
+      ? 0.055
+      : state.state === "walk"
+      ? 0.036
+      : 0.022;
+    state.tailPhase += dt * wagSpeed;
+    const speedLean = Math.max(-0.045, Math.min(0.045, state.vx * 0.00022)) * state.facing;
+    const targetTailSway = Math.sin(state.tailPhase) * wagAmp + speedLean;
+    state.tailSway += (targetTailSway - state.tailSway) * fFast;
+
+    let targetHeadTilt = 0;
+    let targetHeadNod = Math.sin(state.breathPhase) * 1.1;
+    let targetHeadShiftX = 0;
+
+    if (isCalmLook && !isAsleep) {
+      targetHeadTilt = lookY * 0.055 * state.facing + Math.sin(state.breathPhase * 0.7) * 0.018;
+      targetHeadNod += lookY * 2.4;
+      targetHeadShiftX = Math.max(-2.6, Math.min(2.6, lookX * state.facing * 2.6));
+      if (state.state === "copy") {
+        targetHeadNod += Math.abs(Math.sin(state.breathPhase * 5.2)) * 2.2;
+      }
+      if (curDist < 190 && state.state === "idle") {
+        targetHeadTilt += (curDy < 0 ? -0.04 : 0.035);
+      }
+    } else if (state.state === "music") {
+      targetHeadTilt = Math.sin(state.vibePhase) * 0.075;
+      targetHeadNod = Math.abs(Math.sin(state.vibePhase)) * 3.4;
+    } else if (state.state === "happy") {
+      targetHeadTilt = Math.sin(state.tailPhase * 0.65) * 0.06;
+      targetHeadNod = -Math.abs(Math.sin(state.tailPhase * 0.85)) * 2.6;
+    } else if (state.state === "knock") {
+      targetHeadTilt = Math.sin(state.lastKnockBeat * 0.018) * 0.07;
+      targetHeadNod = Math.sin(state.lastKnockBeat * 0.03) * 2.2;
+    } else if (state.state === "eat" || state.state === "drink") {
+      targetHeadNod = Math.abs(Math.sin(state.breathPhase * 4.6)) * 2.8;
+    } else if (isScared) {
+      targetHeadTilt = -0.04;
+      targetHeadNod = -1.6;
+    }
+
+    state.headTilt += (targetHeadTilt - state.headTilt) * Math.min(1, dt * 10);
+    state.headNod += (targetHeadNod - state.headNod) * Math.min(1, dt * 10);
+    state.headShiftX += (targetHeadShiftX - state.headShiftX) * Math.min(1, dt * 10);
     // Avoid zero-width collapse mid-flip while still feeling like a smooth pivot
     const targetAlpha = state.state === "sleep" ? 0 : 1;
     state.petAlpha += (targetAlpha - state.petAlpha) * fMed;

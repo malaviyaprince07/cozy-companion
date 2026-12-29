@@ -797,6 +797,55 @@ function render(nowMs = performance.now()) {
     ctx.translate(Math.round(s.x), Math.round(drawYBase + joyBob));
     ctx.rotate(s.tilt * 0.55);
 
+    // Apply gentle horizontal torso/tail shear anchored at the planted paws
+    const shearX = Math.max(-0.075, Math.min(0.075, s.tailSway || 0));
+    const useArticulatedHead =
+      s.state !== "sleep" &&
+      s.state !== "perch_sleep" &&
+      s.state !== "flop" &&
+      s.state !== "drag";
+
+    const drawArticulatedSprite = (img, dw, dh, footAnchorY, splitRatio, neckXRatio) => {
+      const dx = Math.round(-dw / 2);
+      const dy = -footAnchorY;
+      if (!useArticulatedHead) {
+        ctx.drawImage(img, dx, dy, dw, dh);
+        return;
+      }
+      const ih = img.height;
+      const iw = img.width;
+      const headEndRatio = Math.min(0.68, splitRatio + 0.08);
+      const bodyStartRatio = Math.max(0.32, splitRatio - 0.04);
+
+      // 1. Grounded lower body / legs / tail (with subtle tail wag shear)
+      const bodySy = Math.floor(ih * bodyStartRatio);
+      const bodySh = ih - bodySy;
+      const bodyDy = Math.round(dy + dh * (bodySy / ih));
+      const bodyDh = Math.round(dh * (bodySh / ih));
+      ctx.drawImage(img, 0, bodySy, iw, bodySh, dx, bodyDy, dw, bodyDh);
+
+      // 2. Articulated upper head / ears (same original PNG, zero gaps, pivots at neck)
+      const headSh = Math.ceil(ih * headEndRatio);
+      const headDh = Math.round(dh * (headSh / ih));
+      const neckX = dx + dw * neckXRatio;
+      const neckY = dy + dh * splitRatio;
+      ctx.save();
+      ctx.translate(Math.round(neckX + (s.headShiftX || 0)), Math.round(neckY + (s.headNod || 0)));
+      ctx.rotate(s.headTilt || 0);
+      ctx.drawImage(
+        img,
+        0,
+        0,
+        iw,
+        headSh,
+        Math.round(-dw * neckXRatio),
+        Math.round(-dh * splitRatio),
+        dw,
+        headDh
+      );
+      ctx.restore();
+    };
+
     if (s.profile.pet_type === "cat") {
       // Little Life — Miso (48x36 original transparent PNGs scaled cleanly 2x nearest-neighbor)
       const isSleepingCat = s.state === "sleep" || s.state === "perch_sleep" || s.state === "flop";
@@ -808,7 +857,8 @@ function render(nowMs = performance.now()) {
         const padBottom = isSleepingCat ? 6 : 0; // measured bbox bottom padding on 48x36 PNGs
         const footAnchorY = Math.round(((misoImg.height - padBottom) / misoImg.height) * dh);
         ctx.scale(safeFacing * s.scaleX * breathSx, s.scaleY * breathSy);
-        ctx.drawImage(misoImg, Math.round(-dw / 2), -footAnchorY, dw, dh);
+        ctx.transform(1, 0, shearX, 1, 0, 0);
+        drawArticulatedSprite(misoImg, dw, dh, footAnchorY, 0.48, 0.56);
       }
     } else {
       // Little Life — Buddy (290x210 clean sliced transparent PNGs with FOOT_Y=198, facing RIGHT natively)
@@ -819,7 +869,8 @@ function render(nowMs = performance.now()) {
         const dw = Math.round(dh * (buddyImg.width / buddyImg.height));
         const footAnchorY = Math.round((198 / 210) * dh);
         ctx.scale(safeFacing * s.scaleX * breathSx, s.scaleY * breathSy);
-        ctx.drawImage(buddyImg, Math.round(-dw / 2), -footAnchorY, dw, dh);
+        ctx.transform(1, 0, shearX, 1, 0, 0);
+        drawArticulatedSprite(buddyImg, dw, dh, footAnchorY, 0.46, 0.58);
       }
     }
     ctx.restore();
