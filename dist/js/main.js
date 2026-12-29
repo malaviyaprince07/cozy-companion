@@ -93,8 +93,8 @@ const STATE_THOUGHTS = {
 
 function syncCanvasSize() {
   dpr = Math.min(2, window.devicePixelRatio || 1);
-  viewW = window.innerWidth;
-  viewH = window.innerHeight;
+  viewW = window.innerWidth || window.screen?.availWidth || 1280;
+  viewH = window.innerHeight || window.screen?.availHeight || 800;
   canvas.width = Math.round(viewW * dpr);
   canvas.height = Math.round(viewH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1178,7 +1178,11 @@ function loop(nowMs) {
       sim.tick(stepMs);
       accumulatorMs -= stepMs;
     }
-    render(nowMs);
+    try {
+      render(nowMs);
+    } catch (err) {
+      console.error("Cozy Companion render error:", err);
+    }
     pushHitboxes(false);
     if (isPreview && nowMs - lastHudMs > 250) {
       lastHudMs = nowMs;
@@ -1198,12 +1202,25 @@ async function boot() {
     pushHitboxes(true);
   });
 
-  assets = await loadAssets();
-  const saved = (await invoke("load_profile")) || {
-    pet_type: "dog",
-    name: "Buddy",
-    affection: 12,
-  };
+  // Never hang startup indefinitely if one asset stalls
+  assets = await Promise.race([
+    loadAssets(),
+    new Promise((resolve) => setTimeout(() => resolve({}), 2500)),
+  ]);
+  let saved = null;
+  try {
+    saved = await invoke("load_profile");
+  } catch (err) {
+    console.warn("load_profile failed, using default Buddy:", err);
+  }
+  if (!saved) {
+    saved = {
+      pet_type: "dog",
+      name: "Buddy",
+      affection: 12,
+    };
+  }
+  syncCanvasSize();
 
   const BRAIN_STORAGE_KEY = "cozy_brain_memory_v2";
   let brainSaveTimer = null;
@@ -1308,7 +1325,12 @@ async function boot() {
   positionMenus();
   updateHud();
   pushHitboxes(true);
+  try {
+    render(performance.now());
+  } catch (err) {
+    console.error("Cozy Companion initial render error:", err);
+  }
   requestAnimationFrame(loop);
 }
 
-boot();
+boot().catch((err) => console.error("Cozy Companion boot error:", err));

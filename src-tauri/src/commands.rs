@@ -153,5 +153,6 @@ pub fn open_overlay_window(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let _ = win.set_ignore_cursor_events(true);
+    let _ = win.show();
     Ok(())
 }
