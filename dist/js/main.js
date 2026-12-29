@@ -1,9 +1,9 @@
 /** Overlay renderer, cozy browser preview atmosphere, and Tauri 2 IPC bridge for Cozy Companion. */
 
 import { CONFIG } from "./config.js";
-import { loadAssets } from "./assets.js";
+import { loadAssets } from "./assets.js?v=cozy2";
 import { createAudio } from "./audio.js";
-import { createPetSimulation } from "./pet.js";
+import { createPetSimulation } from "./pet.js?v=cozy2";
 import { COAT_PALETTES } from "./rig.js";
 
 const tauriCore = window.__TAURI__?.core || null;
