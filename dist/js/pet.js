@@ -526,9 +526,31 @@ export function createPetSimulation({
     say("Move your cursor, click to throw!", 4200);
   }
 
+  let lastCursorTurnMs = 0;
   function updateCursor(x, y) {
-    state.cursorX = Math.max(0, Math.min(state.layout.width, x));
-    state.cursorY = Math.max(0, Math.min(state.layout.height, y));
+    const nx = Math.max(0, Math.min(state.layout.width, x));
+    const ny = Math.max(0, Math.min(state.layout.height, y));
+    const moved = Math.abs(nx - state.cursorX) >= 4 || Math.abs(ny - state.cursorY) >= 4;
+    state.cursorX = nx;
+    state.cursorY = ny;
+
+    // Gentle cursor tracking when idle or watching: look toward the cursor without jittering
+    if (
+      moved &&
+      !state.heldToy &&
+      !state.isTurning &&
+      (state.state === "idle" || state.state === "watch")
+    ) {
+      const now = Date.now();
+      const dx = nx - state.x;
+      if (Math.abs(dx) >= 65 && now - lastCursorTurnMs >= 650) {
+        const wantFacing = dx > 0 ? 1 : -1;
+        if (wantFacing !== state.facing) {
+          lastCursorTurnMs = now;
+          requestFacing(wantFacing);
+        }
+      }
+    }
   }
 
   function throwHeldToy(x = state.cursorX, y = state.cursorY) {

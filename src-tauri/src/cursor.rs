@@ -64,19 +64,19 @@ pub fn start_cursor_loop(app: AppHandle) {
                 last_ignoring = Some(should_ignore);
             }
 
-            if track_cursor {
-                if let Some((x, y)) = local_xy {
-                    let moved = match last_emit_xy {
-                        Some((lx, ly)) => (x - lx).abs() >= 2.0 || (y - ly).abs() >= 2.0,
-                        None => true,
-                    };
-                    if moved {
-                        last_emit_xy = Some((x, y));
-                        let _ = window.emit("cursor-pos", CursorPayload { x, y });
-                    }
+            // Always emit cursor position for subtle pet gaze tracking:
+            //  - 2 px delta at 30 Hz while holding a toy for fetch
+            //  - 12 px delta at 10 Hz when idle so IPC & CPU stay near 0%
+            if let Some((x, y)) = local_xy {
+                let threshold = if track_cursor { 2.0 } else { 12.0 };
+                let moved = match last_emit_xy {
+                    Some((lx, ly)) => (x - lx).abs() >= threshold || (y - ly).abs() >= threshold,
+                    None => true,
+                };
+                if moved {
+                    last_emit_xy = Some((x, y));
+                    let _ = window.emit("cursor-pos", CursorPayload { x, y });
                 }
-            } else {
-                last_emit_xy = None;
             }
         }
     });

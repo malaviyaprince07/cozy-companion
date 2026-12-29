@@ -189,16 +189,47 @@ function getAllHitboxes() {
 }
 
 let lastHitboxPush = 0;
+let lastHitboxSig = "";
 function pushHitboxes(force = false) {
   if (isPreview) return;
   const now = performance.now();
-  if (!force && now - lastHitboxPush < 90) return;
+  if (!force && now - lastHitboxPush < 120) return;
+  const hitboxes = getAllHitboxes();
+  const captureAll = Boolean(sim.state.heldToy || sim.state.openMenu);
+  const trackCursor = Boolean(sim.state.heldToy);
+  const sig = `${captureAll ? 1 : 0}${trackCursor ? 1 : 0}|${hitboxes
+    .map((b) => `${b.id}:${b.x},${b.y},${b.w},${b.h}`)
+    .join(";")}`;
+  if (!force && sig === lastHitboxSig) return;
+  lastHitboxSig = sig;
   lastHitboxPush = now;
   invoke("update_hitboxes", {
-    hitboxes: getAllHitboxes(),
-    captureAll: Boolean(sim.state.heldToy || sim.state.openMenu),
-    trackCursor: Boolean(sim.state.heldToy),
+    hitboxes,
+    captureAll,
+    trackCursor,
   }).catch(() => {});
+}
+
+// Offscreen radial glow sprite cache (avoids per-frame createRadialGradient GPU cost on Intel Macs)
+const glowCache = new Map();
+function getGlowCanvas(key, radius, stops) {
+  let c = glowCache.get(key);
+  if (c) return c;
+  if (typeof document === "undefined") return null;
+  c = document.createElement("canvas");
+  const size = radius * 2;
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext("2d");
+  if (!gctx) return null;
+  const grad = gctx.createRadialGradient(radius, radius, Math.max(2, radius * 0.06), radius, radius, radius);
+  for (const [offset, color] of stops) {
+    grad.addColorStop(offset, color);
+  }
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, size, size);
+  glowCache.set(key, c);
+  return c;
 }
 
 // --- Rendering Helpers ---
@@ -430,14 +461,14 @@ function drawHoverTip(tip) {
 function drawMiniLaptop(cx, y) {
   const t = performance.now();
   ctx.save();
-  // Soft cyan/amber screen glow
-  const glow = ctx.createRadialGradient(cx, y - 14, 4, cx, y - 14, 44);
-  glow.addColorStop(0, "rgba(130, 224, 255, 0.30)");
-  glow.addColorStop(1, "rgba(130, 224, 255, 0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(cx, y - 14, 44, 0, Math.PI * 2);
-  ctx.fill();
+  // Soft cyan/amber screen glow (cached offscreen bitmap)
+  const glowCanvas = getGlowCanvas("laptop", 44, [
+    [0, "rgba(130, 224, 255, 0.30)"],
+    [1, "rgba(130, 224, 255, 0)"],
+  ]);
+  if (glowCanvas) {
+    ctx.drawImage(glowCanvas, Math.round(cx - 44), Math.round(y - 14 - 44));
+  }
 
   // Laptop screen lid
   ctx.fillStyle = "#3a3430";
@@ -600,25 +631,50 @@ function selectBuddyAssetKey(s, nowMs) {
   }
 }
 
+let prevFullFrame = true;
 function render(nowMs = performance.now()) {
-  ctx.clearRect(0, 0, viewW, viewH);
   const s = sim.state;
   const { house, waterBowl, foodBowl, couch, lamp, floorY } = s.layout;
+  const needsFullFrame =
+    isPreview ||
+    Boolean(s.heldToy) ||
+    Boolean(s.thrownToy) ||
+    Boolean(s.treat) ||
+    s.state === "climb" ||
+    s.state === "perch" ||
+    s.state === "perch_sleep" ||
+    s.state === "drag" ||
+    s.state === "drop" ||
+    s.state === "freeze" ||
+    s.state === "scared" ||
+    s.y < floorY - 90;
+
+  if (needsFullFrame || prevFullFrame) {
+    ctx.clearRect(0, 0, viewW, viewH);
+  } else {
+    // Only clear the active bottom band (house, bowls, couch, lamp glow, pet, speech bubble)
+    const bandTop = Math.max(0, Math.round(floorY - 340));
+    ctx.clearRect(0, bandTop, viewW, viewH - bandTop);
+  }
+  prevFullFrame = needsFullFrame;
 
   drawCozyRoomBackdrop(floorY, nowMs);
 
-  // Warm radial lamp pool fades smoothly ON/OFF
+  // Warm radial lamp pool fades smoothly ON/OFF (cached offscreen bitmap)
   if (s.lampGlowAlpha > 0.01) {
-    const lx = lamp.x + lamp.w * 0.5;
-    const ly = lamp.y + 34;
-    const lGrad = ctx.createRadialGradient(lx, ly, 12, lx, ly + 40, 210);
-    lGrad.addColorStop(0, `rgba(255, 224, 134, ${0.34 * s.lampGlowAlpha})`);
-    lGrad.addColorStop(0.55, `rgba(255, 200, 110, ${0.12 * s.lampGlowAlpha})`);
-    lGrad.addColorStop(1, "rgba(255, 200, 110, 0)");
-    ctx.fillStyle = lGrad;
-    ctx.beginPath();
-    ctx.arc(lx, ly + 40, 210, 0, Math.PI * 2);
-    ctx.fill();
+    const lampGlow = getGlowCanvas("lamp", 210, [
+      [0, "rgba(255, 224, 134, 0.34)"],
+      [0.55, "rgba(255, 200, 110, 0.12)"],
+      [1, "rgba(255, 200, 110, 0)"],
+    ]);
+    if (lampGlow) {
+      const lx = lamp.x + lamp.w * 0.5;
+      const ly = lamp.y + 74;
+      ctx.save();
+      ctx.globalAlpha = s.lampGlowAlpha;
+      ctx.drawImage(lampGlow, Math.round(lx - 210), Math.round(ly - 210));
+      ctx.restore();
+    }
   }
 
   // Desktop-only house & bowls smoothly disappear in fullscreen, leaving only the couch!
@@ -626,18 +682,21 @@ function render(nowMs = performance.now()) {
     ctx.save();
     ctx.globalAlpha = s.houseEnvAlpha;
 
-    // Pulsing warm glow behind sleeping house fades smoothly IN/OUT
+    // Pulsing warm glow behind sleeping house fades smoothly IN/OUT (cached offscreen bitmap)
     if (s.sleepGlowAlpha > 0.01) {
-      const pulse = (0.28 + 0.1 * Math.sin(nowMs * 0.003)) * s.sleepGlowAlpha;
-      const gx = house.x + house.w * 0.76;
-      const gy = house.y + house.h * 0.72;
-      const grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, 115);
-      grad.addColorStop(0, `rgba(255, 224, 128, ${pulse})`);
-      grad.addColorStop(1, "rgba(255, 224, 128, 0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(gx, gy, 115, 0, Math.PI * 2);
-      ctx.fill();
+      const houseGlow = getGlowCanvas("house_sleep", 115, [
+        [0, "rgba(255, 224, 128, 0.38)"],
+        [1, "rgba(255, 224, 128, 0)"],
+      ]);
+      if (houseGlow) {
+        const pulse = (0.74 + 0.26 * Math.sin(nowMs * 0.003)) * s.sleepGlowAlpha;
+        const gx = house.x + house.w * 0.76;
+        const gy = house.y + house.h * 0.72;
+        ctx.save();
+        ctx.globalAlpha = s.houseEnvAlpha * pulse;
+        ctx.drawImage(houseGlow, Math.round(gx - 115), Math.round(gy - 115));
+        ctx.restore();
+      }
     }
 
     // Grounded contact shadows aligned to visual sprite centers
@@ -1384,7 +1443,7 @@ async function boot() {
     }
   });
   listen("cursor-pos", (pos) => {
-    if (pos && sim.state.heldToy) sim.updateCursor(pos.x, pos.y);
+    if (pos) sim.updateCursor(pos.x, pos.y);
   });
 
   sim.greetOnLaunch(false);
