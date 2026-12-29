@@ -534,6 +534,56 @@ function selectPetFrameCol(s) {
   }
 }
 
+function selectBuddyAssetKey(s, nowMs) {
+  const st = s.state;
+  const walkIdx = Math.floor(Math.abs(s.walkPhase) * 0.9) % 4;
+  const runIdx = Math.floor(Math.abs(s.walkPhase) * 1.1) % 3;
+  const idleIdx = s.blinking ? 3 : Math.floor(nowMs / 1800) % 3;
+
+  switch (st) {
+    case "walk":
+    case "climb":
+      return `buddy_walk_${walkIdx}`;
+    case "chase":
+    case "fetch":
+    case "drop":
+      return `buddy_run_${runIdx}`;
+    case "carry":
+    case "spin":
+      return `buddy_play_${Math.floor(nowMs / 180) % 3}`;
+    case "eat":
+      return `buddy_eat_${Math.floor(nowMs / 260) % 2}`;
+    case "drink":
+      return `buddy_drink_${Math.floor(nowMs / 280) % 2}`;
+    case "sleep":
+    case "perch_sleep":
+      return "buddy_sleep";
+    case "flop":
+      return "buddy_sad";
+    case "happy":
+      return "buddy_happy";
+    case "music":
+      return `buddy_play_${Math.floor(nowMs / 220) % 3}`;
+    case "knock":
+      return "buddy_bark";
+    case "copy":
+      return Math.floor(nowMs / 260) % 2 === 0 ? "buddy_sit_look" : "buddy_happy";
+    case "watch":
+    case "couch":
+    case "perch":
+      return "buddy_sit_look";
+    case "scared":
+    case "freeze":
+      return "buddy_react";
+    case "drag":
+      return "buddy_alert";
+    default:
+      if (s.alertIcon === "!") return "buddy_react";
+      if (s.mood === "playful" && Math.floor(nowMs / 2400) % 3 === 0) return "buddy_play_0";
+      return `buddy_idle_${idleIdx}`;
+  }
+}
+
 function render(nowMs = performance.now()) {
   ctx.clearRect(0, 0, viewW, viewH);
   const s = sim.state;
@@ -617,7 +667,7 @@ function render(nowMs = performance.now()) {
   const lampImg = s.lampOn ? assets.lampOn : assets.lampOff;
   if (lampImg) ctx.drawImage(lampImg, lamp.x, lamp.y + 4);
 
-  // Live 30 fps multi-joint skeletal rig (fades smoothly into/out of the glowing house doorway!)
+  // Actual uploaded Little Life PNG sprites (nearest-neighbor crisp pixel art!)
   if (s.petAlpha > 0.02) {
     const drawYBase = s.y + s.seatOffsetY;
     const rigScale = s.visualSize / 138;
@@ -636,33 +686,36 @@ function render(nowMs = performance.now()) {
       );
     }
 
-    // Actual existing PNG character sprites from dist/assets/pets.png (nearest-neighbor pixel-art scaling)
     ctx.save();
     ctx.globalAlpha = s.petAlpha;
     ctx.imageSmoothingEnabled = false;
     ctx.translate(Math.round(s.x), Math.round(drawYBase));
     ctx.rotate(s.tilt * 0.55);
-    const petImg = assets.pets;
-    if (petImg) {
-      const { cell, rows } = CONFIG.sprite;
-      const row = s.profile.pet_type === "cat" ? rows.cat : rows.dog;
-      const col = selectPetFrameCol(s);
-      const drawSize = Math.round(s.visualSize);
-      // Walking/side sprites in pets.png face LEFT natively, so flip by -safeFacing
-      ctx.scale(-safeFacing * s.scaleX, s.scaleY);
-      // Ground exact bottom paws (6px bottom transparent margin in 160px cell)
-      const footAnchorY = Math.round((154 / cell) * drawSize);
-      ctx.drawImage(
-        petImg,
-        col * cell,
-        row * cell,
-        cell,
-        cell,
-        Math.round(-drawSize / 2),
-        -footAnchorY,
-        drawSize,
-        drawSize
-      );
+
+    if (s.profile.pet_type === "cat") {
+      // Little Life — Miso (48x36 original transparent PNGs scaled cleanly 2x nearest-neighbor)
+      const isSleepingCat = s.state === "sleep" || s.state === "perch_sleep" || s.state === "flop";
+      const misoImg = isSleepingCat ? assets.miso_sleep : assets.miso_idle;
+      if (misoImg) {
+        const scale = 2.0 * (s.visualSize / 154);
+        const dw = Math.round(misoImg.width * scale);
+        const dh = Math.round(misoImg.height * scale);
+        const padBottom = isSleepingCat ? 6 : 0; // measured bbox bottom padding on 48x36 PNGs
+        const footAnchorY = Math.round(((misoImg.height - padBottom) / misoImg.height) * dh);
+        ctx.scale(safeFacing * s.scaleX, s.scaleY);
+        ctx.drawImage(misoImg, Math.round(-dw / 2), -footAnchorY, dw, dh);
+      }
+    } else {
+      // Little Life — Buddy (290x210 sliced transparent PNGs with FOOT_Y=198, facing RIGHT natively)
+      const key = selectBuddyAssetKey(s, nowMs);
+      const buddyImg = assets[key] || assets.buddy_idle_0;
+      if (buddyImg) {
+        const dh = Math.round(s.visualSize * 0.90);
+        const dw = Math.round(dh * (buddyImg.width / buddyImg.height));
+        const footAnchorY = Math.round((198 / 210) * dh);
+        ctx.scale(safeFacing * s.scaleX, s.scaleY);
+        ctx.drawImage(buddyImg, Math.round(-dw / 2), -footAnchorY, dw, dh);
+      }
     }
     ctx.restore();
 
