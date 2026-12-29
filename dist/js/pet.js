@@ -68,6 +68,12 @@ export function createPetSimulation({
     vy: 0,
     facing: 1,              // 1 = right, -1 = left
     visualFacing: 1,        // smoothly interpolated turn-around flip
+    isTurning: false,       // 3-phase real-life pivot turn (slow -> front pivot -> launch)
+    turnProgress: 0,
+    turnDurationMs: 280,
+    turnFromFacing: 1,
+    turnToFacing: 1,
+    turnPhase: "idle",      // "idle" | "slow" | "pivot" | "launch"
     scaleX: 1,              // squash-and-stretch spring X
     scaleY: 1,              // squash-and-stretch spring Y
     scaleVx: 0,
@@ -273,6 +279,23 @@ export function createPetSimulation({
   function spawnBoopRing(ox = 0, oy = -88) {
     if (state.boopRings.length >= 4) state.boopRings.shift();
     state.boopRings.push({ x: state.x + ox, y: state.y + oy, life: 0, maxLife: 440 });
+  }
+
+  function requestFacing(newFacing) {
+    const dir = newFacing >= 0 ? 1 : -1;
+    if (state.isTurning && state.turnToFacing === dir) return;
+    if (!state.isTurning && state.facing === dir) return;
+    state.isTurning = true;
+    state.turnProgress = 0;
+    state.turnFromFacing = state.facing;
+    state.turnToFacing = dir;
+    state.turnPhase = "slow";
+    state.turnDurationMs = Math.abs(state.vx) > 90 ? 310 : 250;
+    // Brief anticipation crouch into the turn
+    triggerSquash(0.95, 0.93);
+    if (Math.abs(state.vx) > 75) {
+      spawnDust(-state.facing * 14, 2);
+    }
   }
 
   function hop(power = 1) {
@@ -1400,6 +1423,27 @@ export function createPetSimulation({
       }
     }
 
+    // Advance 3-phase real-life pivot turn (slow -> front-facing pivot -> launch)
+    if (state.isTurning) {
+      state.turnProgress = Math.min(1, state.turnProgress + dtMs / state.turnDurationMs);
+      if (state.turnProgress < 0.34) {
+        state.turnPhase = "slow";
+        state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * 1.9 * dt);
+      } else if (state.turnProgress < 0.68) {
+        state.turnPhase = "pivot";
+        state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * 2.4 * dt);
+        state.facing = state.turnToFacing;
+      } else {
+        state.turnPhase = "launch";
+        state.facing = state.turnToFacing;
+        if (state.turnProgress >= 1) {
+          state.isTurning = false;
+          state.turnPhase = "idle";
+          triggerSquash(1.06, 0.95);
+        }
+      }
+    }
+
     // State machine with smooth easing & velocity damping
     let targetTilt = 0;
 
@@ -1419,26 +1463,35 @@ export function createPetSimulation({
         else setState("idle", 0);
       } else {
         const dir = Math.sign(dx);
-        state.facing = dir;
-        const maxSpeed = state.moveSpeedOverride || CONFIG.physics.walkSpeed * temp.walkSpeedMul;
-        // Smooth ease-out slowdown as pet approaches its goal!
-        const arriveRamp = Math.min(1, dist / 64);
-        const desiredVx = dir * Math.max(36, maxSpeed * arriveRamp);
-        state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * (state.isZooming ? 1.8 : 1) * dt);
+        requestFacing(dir);
+        if (!state.isTurning || state.turnPhase === "launch") {
+          const maxSpeed = state.moveSpeedOverride || CONFIG.physics.walkSpeed * temp.walkSpeedMul;
+          // Smooth ease-out slowdown as pet approaches its goal!
+          const arriveRamp = Math.min(1, dist / 64);
+          const desiredVx = dir * Math.max(36, maxSpeed * arriveRamp);
+          state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * (state.isZooming ? 1.8 : 1) * dt);
+        }
         state.x += state.vx * dt;
-        state.walkPhase += dt * (state.isZooming ? 12.5 : 7.6);
-        targetTilt = Math.sin(state.walkPhase) * (state.isZooming ? 0.065 : 0.036);
+        // Velocity-matched stride prevents foot sliding
+        state.walkPhase += dt * Math.max(0.4, Math.abs(state.vx) * 0.068);
+        targetTilt = state.isTurning
+          ? state.turnFromFacing * 0.06 * Math.sin(state.turnProgress * Math.PI)
+          : Math.sin(state.walkPhase) * (state.isZooming ? 0.065 : 0.036);
       }
     } else if (state.state === "chase" && state.heldToy) {
       const dx = state.cursorX - state.x;
       if (Math.abs(dx) > 12) {
         const dir = Math.sign(dx);
-        state.facing = dir;
-        const desiredVx = dir * CONFIG.physics.runSpeed * temp.runSpeedMul;
-        state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * 1.5 * dt);
+        requestFacing(dir);
+        if (!state.isTurning || state.turnPhase === "launch") {
+          const desiredVx = dir * CONFIG.physics.runSpeed * temp.runSpeedMul;
+          state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * 1.5 * dt);
+        }
         state.x = Math.max(48, Math.min(state.layout.width - 48, state.x + state.vx * dt));
-        state.walkPhase += dt * 11.8;
-        targetTilt = Math.sin(state.walkPhase) * 0.055;
+        state.walkPhase += dt * Math.max(0.5, Math.abs(state.vx) * 0.056);
+        targetTilt = state.isTurning
+          ? state.turnFromFacing * 0.08 * Math.sin(state.turnProgress * Math.PI)
+          : Math.sin(state.walkPhase) * 0.055;
       } else {
         state.vx = moveToward(state.vx, 0, CONFIG.physics.accel * dt);
       }
@@ -1467,11 +1520,13 @@ export function createPetSimulation({
       const dx = toy.x - state.x;
       if (Math.abs(dx) > 22) {
         const dir = Math.sign(dx);
-        state.facing = dir;
-        const desiredVx = dir * CONFIG.physics.runSpeed * temp.runSpeedMul;
-        state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * 1.55 * dt);
+        requestFacing(dir);
+        if (!state.isTurning || state.turnPhase === "launch") {
+          const desiredVx = dir * CONFIG.physics.runSpeed * temp.runSpeedMul;
+          state.vx = moveToward(state.vx, desiredVx, CONFIG.physics.accel * 1.55 * dt);
+        }
         state.x += state.vx * dt;
-        state.walkPhase += dt * 12.2;
+        state.walkPhase += dt * Math.max(0.5, Math.abs(state.vx) * 0.056);
         targetTilt = Math.sin(state.walkPhase) * 0.06;
       } else if (toy.onFloor) {
         state.carryingToy = toy.kind;
@@ -1799,6 +1854,7 @@ export function createPetSimulation({
     tick,
     resize,
     setProfile,
+    requestFacing,
     setActiveWindow,
     climbWindow,
     dropFromWindow,

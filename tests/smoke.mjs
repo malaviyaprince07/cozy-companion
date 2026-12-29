@@ -137,7 +137,7 @@ assert.equal(sim.state.lampOn, false);
 
 // 11. Context awareness: meeting sleeps and auto-wakes when meeting ends
 sim.applyOsContext("meeting", "Zoom");
-stepSeconds(sim, 8);
+stepSeconds(sim, 9);
 assert.equal(sim.state.state, "sleep");
 sim.applyOsContext("idle", "Finder");
 assert.equal(sim.state.state, "happy");
@@ -294,4 +294,18 @@ assert.equal(sim.animator.transition("bark"), true);
 assert.equal(sim.animator.isOnCooldown("bark"), true, "Bark enforces cooldown to prevent spam");
 assert.ok(sim.animator.getMissingAssets().length >= 10, "Missing dedicated PNGs are reported honestly");
 
-console.log("All 24 Cozy Companion smoke checks passed.");
+// 25. Real-life 3-phase pivot turn (slow -> front-facing pivot -> launch -> idle)
+sim.state.facing = -1;
+sim.state.isTurning = false;
+sim.requestFacing(1);
+assert.equal(sim.state.isTurning, true);
+assert.equal(sim.state.turnPhase, "slow");
+stepSeconds(sim, 0.12);
+assert.equal(sim.state.turnPhase, "pivot", "Mid-turn shows front-facing pivot phase");
+assert.equal(sim.state.facing, 1);
+stepSeconds(sim, 0.08);
+assert.equal(sim.state.turnPhase, "launch", "Launches smoothly into new direction");
+stepSeconds(sim, 0.12);
+assert.equal(sim.state.isTurning, false, "Turn finishes cleanly without getting stuck");
+
+console.log("All 25 Cozy Companion smoke checks passed.");

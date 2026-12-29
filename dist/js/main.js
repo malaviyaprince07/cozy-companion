@@ -671,9 +671,14 @@ function render(nowMs = performance.now()) {
   if (s.petAlpha > 0.02) {
     const drawYBase = s.y + s.seatOffsetY;
     const rigScale = s.visualSize / 138;
-    // Smooth horizontal pivot without collapsing to 0 width mid-turn
-    const safeFacing =
-      Math.abs(s.visualFacing) < 0.14 ? Math.sign(s.visualFacing || s.facing) * 0.14 : s.visualFacing;
+    // Smooth horizontal pivot without ever collapsing to a thin paper flip
+    const turnScaleX =
+      s.isTurning && s.turnPhase === "pivot"
+        ? Math.sign(s.turnToFacing) * (0.76 + 0.24 * Math.abs((s.turnProgress - 0.5) / 0.18))
+        : Math.abs(s.visualFacing) < 0.72
+        ? Math.sign(s.facing || 1) * 0.72
+        : s.visualFacing;
+    const safeFacing = Math.sign(turnScaleX || 1) * Math.min(1, Math.max(0.72, Math.abs(turnScaleX)));
 
     const shadowFade = Math.max(0, 1 + s.seatOffsetY / 38) * s.petAlpha;
     if (shadowFade > 0.02) {
@@ -1249,6 +1254,16 @@ async function boot() {
 
   if (isPreview) {
     sim.setActiveWindow(getPreviewWindowBounds());
+    window.addEventListener("keydown", (e) => {
+      if (!sim || sim.state.state === "sleep") return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        const dir = e.key === "ArrowLeft" ? -1 : 1;
+        sim.requestFacing(dir);
+        sim.state.targetX = Math.max(84, Math.min(viewW - 84, sim.state.x + dir * 130));
+        sim.state.onArrive = null;
+        sim.state.state = "walk";
+      }
+    });
   }
 
   window.__COZY_DEBUG__ = () =>
