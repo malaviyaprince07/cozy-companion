@@ -535,10 +535,23 @@ function selectPetFrameCol(s) {
 }
 
 function selectBuddyAssetKey(s, nowMs) {
+  if (s.isTurning && s.turnPhase === "pivot") return "buddy_idle_0";
   const st = s.state;
   const walkIdx = Math.floor(Math.abs(s.walkPhase) * 0.9) % 4;
-  const runIdx = Math.floor(Math.abs(s.walkPhase) * 1.1) % 3;
-  const idleIdx = s.blinking ? 3 : Math.floor(nowMs / 1800) % 3;
+  const runIdx = Math.floor(Math.abs(s.walkPhase) * 1.15) % 3;
+  // Natural living idle blink/wink/smile cycle (never robotic)
+  const idleSlot = Math.floor(nowMs / 1700) % 6;
+  const idleKey = s.blinking
+    ? "buddy_idle_3"
+    : idleSlot === 2
+    ? "buddy_idle_2"
+    : idleSlot === 4
+    ? "buddy_idle_1"
+    : idleSlot === 5 && s.mood === "curious"
+    ? "buddy_sit_look"
+    : idleSlot === 5 && s.mood === "playful"
+    ? "buddy_play_0"
+    : "buddy_idle_0";
 
   switch (st) {
     case "walk":
@@ -550,7 +563,7 @@ function selectBuddyAssetKey(s, nowMs) {
       return `buddy_run_${runIdx}`;
     case "carry":
     case "spin":
-      return `buddy_play_${Math.floor(nowMs / 180) % 3}`;
+      return `buddy_play_${Math.floor(nowMs / 170) % 3}`;
     case "eat":
       return `buddy_eat_${Math.floor(nowMs / 260) % 2}`;
     case "drink":
@@ -561,13 +574,13 @@ function selectBuddyAssetKey(s, nowMs) {
     case "flop":
       return "buddy_sad";
     case "happy":
-      return "buddy_happy";
+      return Math.floor(nowMs / 520) % 2 === 0 ? "buddy_affection" : "buddy_happy";
     case "music":
-      return `buddy_play_${Math.floor(nowMs / 220) % 3}`;
+      return `buddy_play_${Math.floor(nowMs / 210) % 3}`;
     case "knock":
-      return "buddy_bark";
+      return Math.floor(nowMs / 260) % 2 === 0 ? "buddy_bark" : "buddy_sit_look";
     case "copy":
-      return Math.floor(nowMs / 260) % 2 === 0 ? "buddy_sit_look" : "buddy_happy";
+      return Math.floor(nowMs / 280) % 2 === 0 ? "buddy_sit_look" : "buddy_happy";
     case "watch":
     case "couch":
     case "perch":
@@ -579,8 +592,9 @@ function selectBuddyAssetKey(s, nowMs) {
       return "buddy_alert";
     default:
       if (s.alertIcon === "!") return "buddy_react";
-      if (s.mood === "playful" && Math.floor(nowMs / 2400) % 3 === 0) return "buddy_play_0";
-      return `buddy_idle_${idleIdx}`;
+      if (s.alertIcon === "?") return "buddy_sit_look";
+      if (s.mood === "sleepy") return "buddy_idle_1";
+      return idleKey;
   }
 }
 
@@ -703,7 +717,23 @@ function render(nowMs = performance.now()) {
     ctx.save();
     ctx.globalAlpha = s.petAlpha;
     ctx.imageSmoothingEnabled = false;
-    ctx.translate(Math.round(s.x), Math.round(drawYBase));
+    // Gentle living breathing + happy/music bob (subtle so pixels stay crisp!)
+    const isResting =
+      s.state === "idle" ||
+      s.state === "sleep" ||
+      s.state === "perch_sleep" ||
+      s.state === "couch" ||
+      s.state === "watch";
+    const breathAmt = isResting ? Math.sin(s.breathPhase) * 0.022 : 0;
+    const breathSx = 1 - breathAmt * 0.45;
+    const breathSy = 1 + breathAmt;
+    const joyBob =
+      s.state === "music"
+        ? -Math.abs(Math.sin(s.vibePhase)) * 6 * s.vibeAmp
+        : s.state === "happy"
+        ? -Math.abs(Math.sin(nowMs * 0.0085)) * 4
+        : 0;
+    ctx.translate(Math.round(s.x), Math.round(drawYBase + joyBob));
     ctx.rotate(s.tilt * 0.55);
 
     if (s.profile.pet_type === "cat") {
@@ -716,18 +746,18 @@ function render(nowMs = performance.now()) {
         const dh = Math.round(misoImg.height * scale);
         const padBottom = isSleepingCat ? 6 : 0; // measured bbox bottom padding on 48x36 PNGs
         const footAnchorY = Math.round(((misoImg.height - padBottom) / misoImg.height) * dh);
-        ctx.scale(safeFacing * s.scaleX, s.scaleY);
+        ctx.scale(safeFacing * s.scaleX * breathSx, s.scaleY * breathSy);
         ctx.drawImage(misoImg, Math.round(-dw / 2), -footAnchorY, dw, dh);
       }
     } else {
-      // Little Life — Buddy (290x210 sliced transparent PNGs with FOOT_Y=198, facing RIGHT natively)
+      // Little Life — Buddy (290x210 clean sliced transparent PNGs with FOOT_Y=198, facing RIGHT natively)
       const key = selectBuddyAssetKey(s, nowMs);
       const buddyImg = assets[key] || assets.buddy_idle_0;
       if (buddyImg) {
         const dh = Math.round(s.visualSize * 0.90);
         const dw = Math.round(dh * (buddyImg.width / buddyImg.height));
         const footAnchorY = Math.round((198 / 210) * dh);
-        ctx.scale(safeFacing * s.scaleX, s.scaleY);
+        ctx.scale(safeFacing * s.scaleX * breathSx, s.scaleY * breathSy);
         ctx.drawImage(buddyImg, Math.round(-dw / 2), -footAnchorY, dw, dh);
       }
     }
