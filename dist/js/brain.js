@@ -286,7 +286,12 @@ export function createPetBrain({ species = "dog", rng = Math.random, onMemoryCha
           }
         }
       } else {
-        qTable = JSON.parse(JSON.stringify(data.q_table));
+        qTable = {};
+        for (const [ctxKey, actions] of Object.entries(data.q_table)) {
+          if (actions && typeof actions === "object") {
+            qTable[ctxKey] = { ...actions };
+          }
+        }
       }
       loaded = true;
     }
@@ -326,9 +331,13 @@ export function createPetBrain({ species = "dog", rng = Math.random, onMemoryCha
   }
 
   function getMemory() {
+    const qCopy = {};
+    for (const [k, row] of Object.entries(qTable)) {
+      qCopy[k] = { ...row };
+    }
     return {
       version: 2,
-      q_table: JSON.parse(JSON.stringify(qTable)),
+      q_table: qCopy,
       drives: Object.fromEntries(
         Object.entries(drives).map(([k, v]) => [k, Number(v.toFixed(4))])
       ),

@@ -77,7 +77,14 @@ pub fn start_os_watch(app: AppHandle) {
             if app.get_webview_window("overlay").is_none() {
                 continue;
             }
-            let snapshot = detect_context(&app, &last_app, last_bounds, last_fullscreen, cycle);
+            let snapshot = detect_context(
+                &app,
+                &last_app,
+                &last_mode,
+                last_bounds,
+                last_fullscreen,
+                cycle,
+            );
             let rounded_bounds = snapshot
                 .window_bounds
                 .as_ref()
@@ -100,6 +107,7 @@ pub fn start_os_watch(app: AppHandle) {
 fn detect_context(
     app: &AppHandle,
     prev_app: &str,
+    prev_mode: &str,
     prev_bounds: Option<(i32, i32, i32, i32)>,
     prev_fullscreen: bool,
     cycle: u32,
@@ -140,17 +148,26 @@ fn detect_context(
     }
 
     if BROWSERS.iter().any(|b| lower_app.contains(b)) {
-        if let Some(title) = read_browser_tab_title_once(app, &app_name) {
-            let lt = title.to_lowercase();
-            if MEETING_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "meeting".into(), app_name, window_bounds, is_fullscreen };
+        if check_window {
+            if let Some(title) = read_browser_tab_title_once(app, &app_name) {
+                let lt = title.to_lowercase();
+                if MEETING_TITLES.iter().any(|k| lt.contains(k)) {
+                    return OsSnapshot { mode: "meeting".into(), app_name, window_bounds, is_fullscreen };
+                }
+                if MUSIC_TITLES.iter().any(|k| lt.contains(k)) {
+                    return OsSnapshot { mode: "music".into(), app_name, window_bounds, is_fullscreen };
+                }
+                if VIDEO_TITLES.iter().any(|k| lt.contains(k)) {
+                    return OsSnapshot { mode: "video".into(), app_name, window_bounds, is_fullscreen };
+                }
             }
-            if MUSIC_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "music".into(), app_name, window_bounds, is_fullscreen };
-            }
-            if VIDEO_TITLES.iter().any(|k| lt.contains(k)) {
-                return OsSnapshot { mode: "video".into(), app_name, window_bounds, is_fullscreen };
-            }
+        } else {
+            return OsSnapshot {
+                mode: prev_mode.to_string(),
+                app_name,
+                window_bounds,
+                is_fullscreen,
+            };
         }
     }
 
@@ -237,11 +254,6 @@ fn front_app_name() -> Option<String> {
 
 #[cfg(not(target_os = "macos"))]
 fn front_app_name() -> Option<String> {
-    None
-}
-
-#[cfg(not(target_os = "macos"))]
-fn front_window_bounds(_app: &AppHandle) -> Option<WindowBounds> {
     None
 }
 

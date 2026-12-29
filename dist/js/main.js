@@ -135,6 +135,7 @@ function positionMenus() {
   } else {
     foodMenu.classList.add("hidden");
   }
+  cachedMenuKey = "__dirty__";
 }
 
 function updateHud() {
@@ -179,12 +180,17 @@ function getPreviewWindowBounds() {
   return { x: wx, y: wy, w: winW, h: winH };
 }
 
-function getAllHitboxes() {
-  const boxes = sim.getHitboxes();
+let cachedMenuRects = [];
+let cachedMenuKey = null;
+function refreshMenuHitboxes() {
+  const key = sim?.state?.openMenu || null;
+  cachedMenuKey = key;
+  cachedMenuRects = [];
+  if (!key) return;
   for (const el of [houseMenu, foodMenu]) {
     if (!el.classList.contains("hidden")) {
       const r = el.getBoundingClientRect();
-      boxes.push({
+      cachedMenuRects.push({
         id: el.id,
         x: Math.round(r.left),
         y: Math.round(r.top),
@@ -192,6 +198,15 @@ function getAllHitboxes() {
         h: Math.round(r.height),
       });
     }
+  }
+}
+
+function getAllHitboxes() {
+  const boxes = sim.getHitboxes();
+  const key = sim?.state?.openMenu || null;
+  if (key !== cachedMenuKey) refreshMenuHitboxes();
+  if (cachedMenuRects.length > 0) {
+    boxes.push(...cachedMenuRects);
   }
   return boxes;
 }
@@ -391,7 +406,7 @@ function drawSpeechBubble(cx, bottomY, text, ageMs = 200, remainMs = 1000) {
   ctx.translate(-Math.round(cx), -Math.round(bottomY));
 
   ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-  const tw = ctx.measureText(text).width;
+  const tw = measureTextCached(ctx.font, text);
   const padX = 13;
   const bw = tw + padX * 2;
   const bh = 32;
@@ -429,10 +444,21 @@ function drawSpeechBubble(cx, bottomY, text, ageMs = 200, remainMs = 1000) {
   ctx.restore();
 }
 
+const textWidthCache = new Map();
+function measureTextCached(font, text) {
+  const key = `${font}|${text}`;
+  const hit = textWidthCache.get(key);
+  if (hit !== undefined) return hit;
+  const w = ctx.measureText(text).width;
+  if (textWidthCache.size > 80) textWidthCache.clear();
+  textWidthCache.set(key, w);
+  return w;
+}
+
 function drawNamePill(cx, y, name) {
   ctx.save();
   ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-  const tw = ctx.measureText(name).width;
+  const tw = measureTextCached(ctx.font, name);
   const bw = tw + 14;
   const bh = 18;
   const x0 = Math.round(cx - bw / 2);
@@ -452,7 +478,7 @@ function drawHoverTip(tip) {
   if (!tip) return;
   ctx.save();
   ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-  const tw = ctx.measureText(tip.text).width;
+  const tw = measureTextCached(ctx.font, tip.text);
   const bw = tw + 14;
   const bh = 22;
   const x0 = Math.max(8, Math.min(viewW - bw - 8, Math.round(tip.x - bw / 2)));

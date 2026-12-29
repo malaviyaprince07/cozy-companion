@@ -19,26 +19,35 @@ pub fn start_cursor_loop(app: AppHandle) {
         let mut last_ignoring: Option<bool> = None;
         let mut last_emit_xy: Option<(f64, f64)> = None;
         let mut sleep_ms: u64 = 100;
+        let mut cached_scale: f64 = 1.0;
+        let mut cached_origin: (f64, f64) = (0.0, 0.0);
+        let mut cache_tick: u32 = 0;
 
         loop {
             thread::sleep(Duration::from_millis(sleep_ms));
 
             let Some(window) = app.get_webview_window("overlay") else {
                 last_ignoring = None;
+                cache_tick = 0;
                 sleep_ms = 250;
                 continue;
             };
 
-            let pos = window.cursor_position().ok();
-            let scale = window.scale_factor().unwrap_or(1.0);
-            let win_pos = window.outer_position().ok();
-
-            let mut local_xy: Option<(f64, f64)> = None;
-            if let Some(p) = pos {
-                let (ox, oy) = win_pos
+            if cache_tick == 0 {
+                cached_scale = window.scale_factor().unwrap_or(1.0);
+                cached_origin = window
+                    .outer_position()
+                    .ok()
                     .map(|w| (w.x as f64, w.y as f64))
                     .unwrap_or((0.0, 0.0));
-                local_xy = Some(((p.x - ox) / scale, (p.y - oy) / scale));
+            }
+            cache_tick = (cache_tick + 1) % 20;
+
+            let pos = window.cursor_position().ok();
+            let mut local_xy: Option<(f64, f64)> = None;
+            if let Some(p) = pos {
+                let (ox, oy) = cached_origin;
+                local_xy = Some(((p.x - ox) / cached_scale, (p.y - oy) / cached_scale));
             }
 
             let (inside, track_cursor) = {
