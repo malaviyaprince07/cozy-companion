@@ -564,15 +564,15 @@ function render(nowMs = performance.now()) {
     ctx.fill();
   }
 
-  // Grounded contact shadows under EVERY object
-  drawGroundShadow(waterBowl.x + waterBowl.w / 2, floorY + 2, 30, 6, 0.26);
-  drawGroundShadow(house.x + house.w / 2, floorY + 3, 98, 12, 0.34);
-  drawGroundShadow(foodBowl.x + foodBowl.w / 2, floorY + 2, 30, 6, 0.26);
-  drawGroundShadow(couch.x + couch.w / 2, floorY + 3, 82, 11, 0.34);
-  drawGroundShadow(lamp.x + lamp.w / 2, floorY + 2, 22, 6, 0.28);
+  // Grounded contact shadows aligned to visual sprite centers (compensating PNG bottom padding!)
+  drawGroundShadow(waterBowl.x + waterBowl.w / 2, floorY + 2, 30, 5, 0.30);
+  drawGroundShadow(house.x + 118, floorY + 2, 82, 9, 0.36);
+  drawGroundShadow(foodBowl.x + foodBowl.w / 2, floorY + 2, 30, 5, 0.30);
+  drawGroundShadow(couch.x + couch.w / 2, floorY + 3, 82, 10, 0.34);
+  drawGroundShadow(lamp.x + lamp.w / 2, floorY + 2, 20, 5, 0.30);
 
-  // Water bowl, House, Food bowl
-  if (assets.bowlWater) ctx.drawImage(assets.bowlWater, waterBowl.x, waterBowl.y);
+  // Water bowl, House, Food bowl (flush with floorY!)
+  if (assets.bowlWater) ctx.drawImage(assets.bowlWater, waterBowl.x, waterBowl.y + 5);
 
   const houseKey =
     s.state === "sleep"
@@ -580,23 +580,23 @@ function render(nowMs = performance.now()) {
         ? "houseSleepCat"
         : "houseSleepDog"
       : "house";
-  if (assets[houseKey]) ctx.drawImage(assets[houseKey], house.x, house.y);
+  if (assets[houseKey]) ctx.drawImage(assets[houseKey], house.x, house.y + 16);
 
-  if (assets.bowlFood) ctx.drawImage(assets.bowlFood, foodBowl.x, foodBowl.y);
+  if (assets.bowlFood) ctx.drawImage(assets.bowlFood, foodBowl.x, foodBowl.y + 5);
 
   // Kibble inside bowl + spilled crumbs beside bowl
   ctx.fillStyle = "#7a4a2a";
   for (const k of s.kibble) {
-    ctx.fillRect(Math.round(k.x), Math.round(k.y), k.size, k.size);
+    ctx.fillRect(Math.round(k.x), Math.round(k.y) + 5, k.size, k.size);
     ctx.fillStyle = "#9b643c";
-    ctx.fillRect(Math.round(k.x), Math.round(k.y), 2, 2);
+    ctx.fillRect(Math.round(k.x), Math.round(k.y) + 5, 2, 2);
     ctx.fillStyle = "#7a4a2a";
   }
   if (s.spilledKibble > 0) {
     const spots = [
-      [foodBowl.x - 10, floorY - 4],
-      [foodBowl.x - 20, floorY - 2],
-      [foodBowl.x + foodBowl.w + 5, floorY - 3],
+      [foodBowl.x - 10, floorY - 2],
+      [foodBowl.x - 20, floorY],
+      [foodBowl.x + foodBowl.w + 5, floorY - 1],
     ];
     for (let i = 0; i < Math.min(s.spilledKibble, spots.length); i++) {
       const [sx, sy] = spots[i];
@@ -607,10 +607,10 @@ function render(nowMs = performance.now()) {
     }
   }
 
-  // Couch & Floor Lamp
+  // Couch & Floor Lamp (flush with floorY!)
   if (assets.couch) ctx.drawImage(assets.couch, couch.x, couch.y);
   const lampImg = s.lampOn ? assets.lampOn : assets.lampOff;
-  if (lampImg) ctx.drawImage(lampImg, lamp.x, lamp.y);
+  if (lampImg) ctx.drawImage(lampImg, lamp.x, lamp.y + 4);
 
   // Live 30 fps multi-joint skeletal rig (fades smoothly into/out of the glowing house doorway!)
   if (s.petAlpha > 0.02) {
@@ -624,10 +624,10 @@ function render(nowMs = performance.now()) {
     if (shadowFade > 0.02) {
       drawGroundShadow(
         s.x,
-        floorY + 2,
-        46 * s.shadowScale,
-        9 * s.shadowScale,
-        0.28 * s.shadowScale * shadowFade
+        floorY + 8,
+        48 * s.shadowScale,
+        8 * s.shadowScale,
+        0.36 * s.shadowScale * shadowFade
       );
     }
 
@@ -643,7 +643,11 @@ function render(nowMs = performance.now()) {
       drawToySprite(s.carryingToy, s.x + s.facing * 52, drawYBase - 58, 36);
     }
     if (s.state === "copy") {
-      drawMiniLaptop(s.x + s.facing * 54, drawYBase - 16);
+      // Laptop rests solidly right on the wooden floor with its own contact shadow!
+      const lx = s.x + s.facing * 58;
+      const ly = floorY - 12;
+      drawGroundShadow(lx, floorY + 3, 36, 5, 0.36);
+      drawMiniLaptop(lx, ly);
     }
     if (s.state === "knock") {
       drawKnockRipples(s.x + s.facing * 56, drawYBase - 54, nowMs);
