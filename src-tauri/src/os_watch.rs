@@ -61,24 +61,70 @@ const BROWSERS: &[&str] = &[
     "microsoft edge",
 ];
 
-/// Checks active app name every 3 seconds. Never reads keystrokes, screenshots, or page contents.
+/// Checks active app name every 5 seconds. Never reads keystrokes, screenshots, or page contents.
+/// Only emits `os-snapshot` when the app/mode/fullscreen/bounds actually change.
 pub fn start_os_watch(app: AppHandle) {
-    thread::spawn(move || loop {
-        thread::sleep(Duration::from_secs(3));
-        if app.get_webview_window("overlay").is_none() {
-            continue;
+    thread::spawn(move || {
+        let mut last_app = String::new();
+        let mut last_mode = String::new();
+        let mut last_fullscreen = false;
+        let mut last_bounds: Option<(i32, i32, i32, i32)> = None;
+        let mut cycle: u32 = 0;
+
+        loop {
+            thread::sleep(Duration::from_secs(5));
+            cycle = cycle.wrapping_add(1);
+            if app.get_webview_window("overlay").is_none() {
+                continue;
+            }
+            let snapshot = detect_context(&app, &last_app, last_bounds, last_fullscreen, cycle);
+            let rounded_bounds = snapshot
+                .window_bounds
+                .as_ref()
+                .map(|b| (b.x as i32, b.y as i32, b.w as i32, b.h as i32));
+            let changed = snapshot.app_name != last_app
+                || snapshot.mode != last_mode
+                || snapshot.is_fullscreen != last_fullscreen
+                || rounded_bounds != last_bounds;
+            if changed {
+                last_app = snapshot.app_name.clone();
+                last_mode = snapshot.mode.clone();
+                last_fullscreen = snapshot.is_fullscreen;
+                last_bounds = rounded_bounds;
+                let _ = app.emit_to("overlay", "os-snapshot", snapshot);
+            }
         }
-        let snapshot = detect_context(&app);
-        let _ = app.emit_to("overlay", "os-snapshot", snapshot);
     });
 }
 
-fn detect_context(app: &AppHandle) -> OsSnapshot {
+fn detect_context(
+    app: &AppHandle,
+    prev_app: &str,
+    prev_bounds: Option<(i32, i32, i32, i32)>,
+    prev_fullscreen: bool,
+    cycle: u32,
+) -> OsSnapshot {
     let app_name = front_app_name().unwrap_or_default();
     let lower_app = app_name.to_lowercase();
     let is_desktop = app_name.is_empty() || lower_app == "cozy companion" || lower_app == "finder";
-    let window_bounds = if is_desktop { None } else { front_window_bounds(app) };
-    let is_fullscreen = if is_desktop { false } else { front_window_fullscreen(app) };
+
+    // Only run System Events when app changed or every 3rd cycle (15s) to keep Intel Mac CPU near 0%.
+    let check_window = !is_desktop && (app_name != prev_app || cycle % 3 == 0);
+    let (window_bounds, is_fullscreen) = if is_desktop {
+        (None, false)
+    } else if check_window {
+        front_window_info(app)
+    } else {
+        (
+            prev_bounds.map(|(x, y, w, h)| WindowBounds {
+                x: x as f64,
+                y: y as f64,
+                w: w as f64,
+                h: h as f64,
+            }),
+            prev_fullscreen,
+        )
+    };
 
     if MEETING_APPS.iter().any(|k| lower_app.contains(k)) {
         return OsSnapshot { mode: "meeting".into(), app_name, window_bounds, is_fullscreen };
@@ -111,32 +157,66 @@ fn detect_context(app: &AppHandle) -> OsSnapshot {
     OsSnapshot { mode: "idle".into(), app_name, window_bounds, is_fullscreen }
 }
 
+/// Reads numeric {x, y, w, h} geometry AND AXFullScreen in ONE single osascript call.
 #[cfg(target_os = "macos")]
-fn front_window_fullscreen(app: &AppHandle) -> bool {
+fn front_window_info(app: &AppHandle) -> (Option<WindowBounds>, bool) {
     {
         let state = app.state::<AppState>();
         if let Ok(guard) = state.0.lock() {
             if guard.window_bounds_disabled {
-                return false;
+                return (None, false);
             }
         };
     }
+
     let script = r#"tell application "System Events"
         set fp to first application process whose frontmost is true
         set fw to front window of fp
-        return value of attribute "AXFullScreen" of fw
+        set {px, py} to position of fw
+        set {sw, sh} to size of fw
+        set fs to false
+        try
+            set fs to value of attribute "AXFullScreen" of fw
+        end try
+        return (px as string) & "," & (py as string) & "," & (sw as string) & "," & (sh as string) & "," & (fs as string)
     end tell"#;
-    match Command::new("osascript").args(["-e", script]).output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).trim().eq_ignore_ascii_case("true")
+
+    let output = Command::new("osascript").args(["-e", script]).output().ok();
+    match output {
+        Some(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let raw: Vec<&str> = text.trim().split(',').map(|s| s.trim()).collect();
+            if raw.len() == 5 {
+                let nums: Vec<f64> = raw[..4].iter().filter_map(|s| s.parse::<f64>().ok()).collect();
+                let fs = raw[4].eq_ignore_ascii_case("true");
+                let bounds = if nums.len() == 4 && nums[2] >= 220.0 && nums[3] >= 120.0 {
+                    Some(WindowBounds {
+                        x: nums[0],
+                        y: nums[1],
+                        w: nums[2],
+                        h: nums[3],
+                    })
+                } else {
+                    None
+                };
+                return (bounds, fs);
+            }
+            (None, false)
         }
-        _ => false,
+        _ => {
+            // Accessibility denied or unavailable: disable for this session and never prompt again.
+            let state = app.state::<AppState>();
+            if let Ok(mut guard) = state.0.lock() {
+                guard.window_bounds_disabled = true;
+            };
+            (None, false)
+        }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn front_window_fullscreen(_app: &AppHandle) -> bool {
-    false
+fn front_window_info(_app: &AppHandle) -> (Option<WindowBounds>, bool) {
+    (None, false)
 }
 
 #[cfg(target_os = "macos")]
@@ -158,57 +238,6 @@ fn front_app_name() -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 fn front_app_name() -> Option<String> {
     None
-}
-
-#[cfg(target_os = "macos")]
-fn front_window_bounds(app: &AppHandle) -> Option<WindowBounds> {
-    {
-        let state = app.state::<AppState>();
-        if let Ok(guard) = state.0.lock() {
-            if guard.window_bounds_disabled {
-                return None;
-            }
-        };
-    }
-
-    // Reads numeric {x, y, w, h} geometry of the front window only (no titles, text, or pixels).
-    let script = r#"tell application "System Events"
-        set fp to first application process whose frontmost is true
-        set fw to front window of fp
-        set {px, py} to position of fw
-        set {sw, sh} to size of fw
-        return (px as string) & "," & (py as string) & "," & (sw as string) & "," & (sh as string)
-    end tell"#;
-
-    let output = Command::new("osascript").args(["-e", script]).output().ok();
-    match output {
-        Some(out) if out.status.success() => {
-            let text = String::from_utf8_lossy(&out.stdout);
-            let parts: Vec<f64> = text
-                .trim()
-                .split(',')
-                .filter_map(|s| s.trim().parse::<f64>().ok())
-                .collect();
-            if parts.len() == 4 && parts[2] >= 220.0 && parts[3] >= 120.0 {
-                Some(WindowBounds {
-                    x: parts[0],
-                    y: parts[1],
-                    w: parts[2],
-                    h: parts[3],
-                })
-            } else {
-                None
-            }
-        }
-        _ => {
-            // Accessibility denied or unavailable: disable window bounds polling for this session.
-            let state = app.state::<AppState>();
-            if let Ok(mut guard) = state.0.lock() {
-                guard.window_bounds_disabled = true;
-            };
-            None
-        }
-    }
 }
 
 #[cfg(not(target_os = "macos"))]

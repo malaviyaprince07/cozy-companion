@@ -48,7 +48,7 @@ if (isPreview && previewHud) {
   previewHud.classList.remove("hidden");
 }
 
-let dpr = Math.min(2, window.devicePixelRatio || 1);
+let dpr = 1;
 let viewW = window.innerWidth;
 let viewH = window.innerHeight;
 let assets = {};
@@ -56,8 +56,8 @@ let sim = null;
 let hoverTip = null; // { text, x, y }
 let activeCtxBtn = null;
 
-// Cozy floating ambient motes for the dusk room preview (capped at 26!)
-const motes = Array.from({ length: 26 }, (_, i) => ({
+// Cozy floating ambient motes for the dusk room preview (capped at 14 for low CPU/GPU)
+const motes = Array.from({ length: 14 }, (_, i) => ({
   x: (i * 97) % 1400,
   y: (i * 53) % 520,
   r: 1.5 + (i % 3) * 0.8,
@@ -92,12 +92,14 @@ const STATE_THOUGHTS = {
 };
 
 function syncCanvasSize() {
-  dpr = Math.min(2, window.devicePixelRatio || 1);
+  // Force 1x backing store: cuts Retina GPU fill-rate, VRAM & WindowServer compositing by 75%
+  // while keeping nearest-neighbor pixel art crisp.
+  dpr = 1;
   viewW = window.innerWidth || window.screen?.availWidth || 1280;
   viewH = window.innerHeight || window.screen?.availHeight || 800;
-  canvas.width = Math.round(viewW * dpr);
-  canvas.height = Math.round(viewH * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  canvas.width = Math.round(viewW);
+  canvas.height = Math.round(viewH);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (sim) sim.resize(viewW, viewH);
 }
 
@@ -1186,40 +1188,74 @@ if (previewHud) {
   });
 }
 
-// --- Fixed-timestep Loop (60 fps awake / 10 fps sleeping) ---
+// --- Adaptive Fixed-Timestep Loop (24 fps active / 10 fps idle / 4 fps sleeping) ---
+// Using setTimeout instead of a continuous 60-120 Hz requestAnimationFrame loop lets WebKit
+// and macOS WindowServer truly sleep between frames, dramatically lowering GPU/CPU usage.
 
 let lastFrameMs = performance.now();
 let accumulatorMs = 0;
 let lastHudMs = 0;
+let loopTimer = null;
 
-function loop(nowMs) {
-  const targetFps = sim.state.state === "sleep" ? CONFIG.sleepFps : CONFIG.awakeFps;
-  const minFrameMs = 1000 / targetFps;
-  const elapsed = Math.min(200, nowMs - lastFrameMs);
-
-  if (elapsed >= minFrameMs - 1) {
-    lastFrameMs = nowMs;
-    if (previewShakeMs > 0) {
-      previewShakeMs = Math.max(0, previewShakeMs - elapsed);
-    }
-    accumulatorMs += elapsed;
-    const stepMs = 1000 / CONFIG.tickHz;
-    while (accumulatorMs >= stepMs) {
-      sim.tick(stepMs);
-      accumulatorMs -= stepMs;
-    }
-    try {
-      render(nowMs);
-    } catch (err) {
-      console.error("Cozy Companion render error:", err);
-    }
-    pushHitboxes(false);
-    if (isPreview && nowMs - lastHudMs > 250) {
-      lastHudMs = nowMs;
-      updateHud();
-    }
+function nextFrameDelayMs(s) {
+  if (!s) return 100;
+  if (s.state === "sleep" || s.state === "perch_sleep") {
+    return Math.round(1000 / CONFIG.sleepFps); // ~250 ms (4 fps)
   }
-  requestAnimationFrame(loop);
+  const hasDynamicFx =
+    s.isTurning ||
+    Boolean(s.heldToy) ||
+    Boolean(s.thrownToy) ||
+    Boolean(s.treat) ||
+    Boolean(s.shockPulse > 0.02) ||
+    s.hearts.length > 0 ||
+    s.sparkles.length > 0 ||
+    s.dust.length > 0 ||
+    previewShakeMs > 0 ||
+    Math.abs(s.vx) > 0.5 ||
+    Math.abs(s.vy) > 0.5 ||
+    Math.abs((s.houseEnvAlpha ?? 1) - (s.targetHouseEnvAlpha ?? 1)) > 0.02;
+
+  const isCalmState =
+    s.state === "idle" || s.state === "watch" || s.state === "couch" || s.state === "perch";
+
+  if (isCalmState && !hasDynamicFx) {
+    return 100; // 10 fps calm idle
+  }
+  return Math.round(1000 / CONFIG.awakeFps); // ~42 ms (24 fps) active
+}
+
+function scheduleNextLoop() {
+  if (loopTimer) clearTimeout(loopTimer);
+  const delayMs = nextFrameDelayMs(sim?.state);
+  loopTimer = setTimeout(loop, delayMs);
+}
+
+function loop() {
+  const nowMs = performance.now();
+  const elapsed = Math.min(300, Math.max(0, nowMs - lastFrameMs));
+  lastFrameMs = nowMs;
+
+  if (previewShakeMs > 0) {
+    previewShakeMs = Math.max(0, previewShakeMs - elapsed);
+  }
+  accumulatorMs += elapsed;
+  const stepMs = 1000 / CONFIG.tickHz;
+  while (accumulatorMs >= stepMs) {
+    sim.tick(stepMs);
+    accumulatorMs -= stepMs;
+  }
+  try {
+    render(nowMs);
+  } catch (err) {
+    console.error("Cozy Companion render error:", err);
+  }
+  pushHitboxes(false);
+  if (isPreview && nowMs - lastHudMs > 350) {
+    lastHudMs = nowMs;
+    updateHud();
+  }
+  scheduleNextLoop();
 }
 
 // --- Boot ---
@@ -1360,7 +1396,8 @@ async function boot() {
   } catch (err) {
     console.error("Cozy Companion initial render error:", err);
   }
-  requestAnimationFrame(loop);
+  lastFrameMs = performance.now();
+  scheduleNextLoop();
 }
 
 boot().catch((err) => console.error("Cozy Companion boot error:", err));

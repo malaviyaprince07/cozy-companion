@@ -10,47 +10,53 @@ struct CursorPayload {
     y: f64,
 }
 
-/// Polls the real OS cursor every 40 ms so click-through windows stay interactive on objects
-/// and emits `cursor-pos` only while a toy is held.
+/// Polls the real OS cursor with adaptive cadence:
+///  - 100 ms (10 Hz) normally so idle CPU stays near 0%
+///  - 33 ms (30 Hz) only while holding a toy for fetch
+/// Checks hitboxes inside the mutex lock (zero per-tick Vec clone).
 pub fn start_cursor_loop(app: AppHandle) {
     thread::spawn(move || {
         let mut last_ignoring: Option<bool> = None;
+        let mut last_emit_xy: Option<(f64, f64)> = None;
+        let mut sleep_ms: u64 = 100;
 
         loop {
-            thread::sleep(Duration::from_millis(40));
+            thread::sleep(Duration::from_millis(sleep_ms));
 
             let Some(window) = app.get_webview_window("overlay") else {
                 last_ignoring = None;
+                sleep_ms = 250;
                 continue;
-            };
-
-            let (hitboxes, capture_all, track_cursor) = {
-                let state = app.state::<AppState>();
-                let Ok(guard) = state.0.lock() else { continue };
-                (guard.hitboxes.clone(), guard.capture_all, guard.track_cursor)
             };
 
             let pos = window.cursor_position().ok();
             let scale = window.scale_factor().unwrap_or(1.0);
             let win_pos = window.outer_position().ok();
 
-            let mut inside = capture_all;
             let mut local_xy: Option<(f64, f64)> = None;
-
             if let Some(p) = pos {
                 let (ox, oy) = win_pos
                     .map(|w| (w.x as f64, w.y as f64))
                     .unwrap_or((0.0, 0.0));
-                let lx = (p.x - ox) / scale;
-                let ly = (p.y - oy) / scale;
-                local_xy = Some((lx, ly));
-
-                if !inside {
-                    inside = hitboxes.iter().any(|b| {
-                        lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h
-                    });
-                }
+                local_xy = Some(((p.x - ox) / scale, (p.y - oy) / scale));
             }
+
+            let (inside, track_cursor) = {
+                let state = app.state::<AppState>();
+                let Ok(guard) = state.0.lock() else { continue };
+                let hit = if guard.capture_all {
+                    true
+                } else if let Some((lx, ly)) = local_xy {
+                    guard.hitboxes.iter().any(|b| {
+                        lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h
+                    })
+                } else {
+                    false
+                };
+                (hit, guard.track_cursor)
+            };
+
+            sleep_ms = if track_cursor { 33 } else { 100 };
 
             let should_ignore = !inside;
             if last_ignoring != Some(should_ignore) {
@@ -60,8 +66,17 @@ pub fn start_cursor_loop(app: AppHandle) {
 
             if track_cursor {
                 if let Some((x, y)) = local_xy {
-                    let _ = window.emit("cursor-pos", CursorPayload { x, y });
+                    let moved = match last_emit_xy {
+                        Some((lx, ly)) => (x - lx).abs() >= 2.0 || (y - ly).abs() >= 2.0,
+                        None => true,
+                    };
+                    if moved {
+                        last_emit_xy = Some((x, y));
+                        let _ = window.emit("cursor-pos", CursorPayload { x, y });
+                    }
                 }
+            } else {
+                last_emit_xy = None;
             }
         }
     });

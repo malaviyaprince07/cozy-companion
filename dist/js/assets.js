@@ -1,7 +1,6 @@
 /** Lightweight image preloader for Cozy Companion & Little Life PNG character assets. */
 
 const IMAGE_MANIFEST = {
-  pets: "assets/pets.png",
   house: "assets/house.png",
   houseSleepDog: "assets/house_sleep_dog.png",
   houseSleepCat: "assets/house_sleep_cat.png",
