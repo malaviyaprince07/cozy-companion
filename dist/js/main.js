@@ -1052,9 +1052,10 @@ function render(nowMs = performance.now()) {
   if (assets.zzz) {
     for (const z of s.zzz) {
       const alpha = Math.max(0, 1 - z.life / z.maxLife);
-      const sz = 14 + (z.life / z.maxLife) * 8;
+      const sz = 13 + (z.life / z.maxLife) * 8;
+      const swayX = Math.sin(z.life * 0.004 + (z.phase || 0)) * 5;
       ctx.globalAlpha = alpha;
-      ctx.drawImage(assets.zzz, Math.round(z.x), Math.round(z.y), sz, sz);
+      ctx.drawImage(assets.zzz, Math.round(z.x + swayX), Math.round(z.y), sz, sz);
     }
     ctx.globalAlpha = 1;
   }
