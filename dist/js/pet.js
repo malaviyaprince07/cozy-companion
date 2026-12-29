@@ -7,6 +7,7 @@
 import { CONFIG, computeLayout } from "./config.js";
 import { createPetBrain } from "./brain.js";
 import { COAT_OPTIONS, COAT_PALETTES } from "./rig.js";
+import { createAnimationController } from "./animation_controller.js";
 
 const PROTECTED_FROM_CONTEXT = new Set([
   "eat",
@@ -36,6 +37,7 @@ export function createPetSimulation({
   const cleanProfile = sanitizeProfile(profile);
   const layout = computeLayout(width, height);
   const brain = createPetBrain({ species: cleanProfile.pet_type, rng, onMemoryChange });
+  const animator = createAnimationController({ initialState: "idle" });
   const sfx = audio || {
     doorCreak() {},
     happyChirp() {},
@@ -830,6 +832,31 @@ export function createPetSimulation({
     return true;
   }
 
+  function triggerHarmlessEvent(level = 1) {
+    if (state.state === "sleep") return false;
+    if (level <= 1) {
+      animator.transition("curious", { force: true });
+      showAlert("?", 1000);
+      state.facing *= -1;
+      say(state.profile.pet_type === "cat" ? "*ear twitch* Huh?" : "*head tilt* What's that?", 1800);
+      return "curious";
+    }
+    if (level === 2) {
+      animator.transition("surprise", { force: true });
+      showAlert("!", 1000);
+      triggerSquash(0.88, 1.14);
+      hop(0.55);
+      say("Whoa! A surprise!", 1800);
+      return "surprise";
+    }
+    animator.transition("fear_retreat", { force: true });
+    showAlert("sweat", 1400);
+    state.shiverAmp = 0.6;
+    say("Eek! Hiding for a sec...", 2200);
+    if (isOnWindow()) dropFromWindow(true);
+    return "fear_retreat";
+  }
+
   function setActiveWindow(bounds) {
     const prev = state.activeWindow;
     const clean = sanitizeWindowBounds(bounds);
@@ -837,25 +864,17 @@ export function createPetSimulation({
     if (!isOnWindow()) return;
 
     if (!clean) {
-      dropFromWindow(true);
+      // Window closed: glide calmly down to the floor without triggering fear
+      dropFromWindow(false);
       return;
     }
     if (state.perch) {
       const dx = prev ? clean.x - prev.x : 0;
-      const dy = prev ? clean.y - prev.y : 0;
-      const moveDist = Math.hypot(dx, dy);
       state.perch.minX = clean.x + 56;
       state.perch.maxX = Math.max(state.perch.minX, clean.x + clean.w - 56);
       state.perch.y = clean.y;
       state.x = Math.max(state.perch.minX, Math.min(state.perch.maxX, state.x + dx));
-
-      if (moveDist >= 110) {
-        startleOnWindow(1.3, "move");
-      } else if (moveDist >= 34) {
-        startleOnWindow(0.95, "move");
-      } else if (moveDist >= 10) {
-        startleOnWindow(0.55, "move");
-      }
+      // Normal window movement NEVER triggers fear — pet calmly rides along!
     }
   }
 
@@ -1191,9 +1210,10 @@ export function createPetSimulation({
     const groundY = state.layout.floorY + CONFIG.physics.petGroundYOffset;
     const temp = brain.getTemperament();
 
-    // Update internal biological drives & mood
+    // Update internal biological drives, mood & reusable animation controller
     brain.updateDrives(dt, state.state);
     state.mood = brain.memory.mood;
+    animator.update(dtMs);
 
     // Dual-harmonic breathing for organic living chest rise
     state.breathPhase += dt * (state.state === "sleep" ? 1.35 : temp.breathRate);
@@ -1775,6 +1795,7 @@ export function createPetSimulation({
   return {
     state,
     brain,
+    animator,
     tick,
     resize,
     setProfile,
@@ -1782,6 +1803,7 @@ export function createPetSimulation({
     climbWindow,
     dropFromWindow,
     triggerWindowShake,
+    triggerHarmlessEvent,
     startDrag,
     moveDrag,
     endDrag,

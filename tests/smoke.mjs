@@ -273,14 +273,25 @@ assert.equal(sim.state.state, "perch_sleep", "Climb-to-nap settles into curled p
 stepSeconds(sim, 1.8);
 assert.ok(sim.state.zzz.length > 0, "Window nap spawns floating Zzz glyphs");
 
-// 23. Window shake & big move startle/tremble reactions
+// 23. Manual window shake startles, while normal window movement NEVER triggers fear
 assert.equal(sim.triggerWindowShake(), true);
 assert.equal(sim.state.state, "scared");
 assert.ok(sim.state.shiverAmp > 0, "Shaking window causes trembling");
 assert.equal(sim.state.alertIcon, "!", "Startled pet shows ! alert icon");
-sim.setActiveWindow({ x: 580, y: 260, w: 460, h: 260 }); // big move (>110 px) jumps off safely
-assert.equal(sim.state.state, "drop", "Large sudden tab move makes pet jump off safely");
+sim.setActiveWindow({ x: 580, y: 260, w: 460, h: 260 }); // normal move keeps pet riding calmly
+assert.notEqual(sim.state.state, "drop", "Normal window movement never triggers fear drop");
+sim.setActiveWindow(null); // window closed -> calm glide down
+assert.equal(sim.state.state, "drop");
 stepSeconds(sim, 1.0);
 assert.equal(Math.round(sim.state.y), sim.state.layout.floorY + CONFIG.physics.petGroundYOffset);
 
-console.log("All 23 Cozy Companion smoke checks passed.");
+// 24. Reusable AnimationController enforces priority, cooldown, auto-exit & 3-level harmless events
+assert.equal(sim.triggerHarmlessEvent(1), "curious");
+assert.equal(sim.animator.getStateInfo().state, "curious");
+stepSeconds(sim, 1.8);
+assert.equal(sim.animator.getStateInfo().state, "idle", "Curious auto-returns to idle");
+assert.equal(sim.animator.transition("bark"), true);
+assert.equal(sim.animator.isOnCooldown("bark"), true, "Bark enforces cooldown to prevent spam");
+assert.ok(sim.animator.getMissingAssets().length >= 10, "Missing dedicated PNGs are reported honestly");
+
+console.log("All 24 Cozy Companion smoke checks passed.");
