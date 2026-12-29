@@ -246,12 +246,12 @@ export function createPetSimulation({
   function spawnZzz() {
     if (state.zzz.length >= CONFIG.limits.maxZzz) state.zzz.shift();
     state.zzz.push({
-      x: state.layout.house.x + 150 + (rng() - 0.5) * 14,
-      y: state.layout.house.y + 116,
-      vy: -22,
+      x: state.layout.house.x + 154 + (rng() - 0.5) * 14,
+      y: state.layout.house.y + 110,
+      vy: -34,
       phase: rng() * Math.PI * 2,
       life: 0,
-      maxLife: 2150,
+      maxLife: 2500,
     });
   }
 

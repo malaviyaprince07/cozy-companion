@@ -1049,15 +1049,26 @@ function render(nowMs = performance.now()) {
     ctx.fillRect(Math.round(sp.x), Math.round(sp.y), sp.size, sp.size);
   }
 
-  if (assets.zzz) {
+  if (s.zzz && s.zzz.length > 0) {
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     for (const z of s.zzz) {
-      const alpha = Math.max(0, 1 - z.life / z.maxLife);
-      const sz = 13 + (z.life / z.maxLife) * 8;
-      const swayX = Math.sin(z.life * 0.004 + (z.phase || 0)) * 5;
+      const p = z.life / z.maxLife;
+      const alpha = p < 0.15 ? p / 0.15 : Math.max(0, 1 - (p - 0.15) / 0.85);
+      const pxSize = Math.round(13 + p * 9);
+      const swayX = Math.sin(z.life * 0.004 + (z.phase || 0)) * 6;
+      const zx = Math.round(z.x + swayX);
+      const zy = Math.round(z.y);
       ctx.globalAlpha = alpha;
-      ctx.drawImage(assets.zzz, Math.round(z.x + swayX), Math.round(z.y), sz, sz);
+      ctx.font = `900 ${pxSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#301c14";
+      ctx.strokeText(p > 0.45 ? "Z" : "z", zx, zy);
+      ctx.fillStyle = "#fff5d2";
+      ctx.fillText(p > 0.45 ? "Z" : "z", zx, zy);
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   if (s.notes && s.notes.length > 0) {
